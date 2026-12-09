@@ -10,43 +10,17 @@
 namespace mjnav_planners {
 
 // Day 01 Hands-On Skeleton: 2D Jump Point Search (strict No-Corner-Cutting)
-// Complete the // TODO blocks yourself and verify against A* on 500x500 & BARN maps!
+// Complete the // TODO blocks in src/jps_planner.cpp and verify against A* on 500x500 & BARN maps!
 class JpsPlanner final : public mjnav_core::BaseGlobalPlanner<JpsPlanner> {
  public:
-  std::string nameImpl() const { return "JPS_2D_NoCornerCut"; }
+  std::string nameImpl() const;
 
-  void setMapImpl(const mjnav_core::GridMapView& map) {
-    map_ = map;
-    // TODO(Day 01): Pre-allocate flat nodes_ pool (size = width * height)
-    // and reserve open_buffer_ to ensure zero heap allocation inside plan().
-  }
+  void setMapImpl(const mjnav_core::GridMapView& map);
 
   bool planImpl(const mjnav_core::Pose2D& start,
                 const mjnav_core::Pose2D& goal,
                 std::vector<mjnav_core::Pose2D>& out_path,
-                mjnav_core::PlanMetrics* metrics = nullptr) {
-    out_path.clear();
-    if (metrics) *metrics = mjnav_core::PlanMetrics{};
-
-    int sx = 0, sy = 0, gx = 0, gy = 0;
-    if (!map_.worldToGrid(start.x, start.y, sx, sy) ||
-        !map_.worldToGrid(goal.x, goal.y, gx, gy)) {
-      return false;
-    }
-    if (map_.isOccupied(sx, sy) || map_.isOccupied(gx, gy)) return false;
-
-    goal_x_ = gx;
-    goal_y_ = gy;
-
-    // TODO(Day 01):
-    // 1. Increment search_id_ for O(1) lazy node reset (no memset!).
-    // 2. Push start node into Open List with Octile heuristic.
-    // 3. Pop min-f node -> getPrunedDirections() -> jump() -> relax g & push.
-    // 4. Backtrack parent chain into out_path and populate PlanMetrics.
-    (void)start;
-    (void)goal;
-    return false;
-  }
+                mjnav_core::PlanMetrics* metrics = nullptr);
 
  private:
   struct Node {

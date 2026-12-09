@@ -16,6 +16,8 @@
   <depend>std_msgs</depend>
   <depend>visualization_msgs</depend>
   <depend>tf2_ros</depend>
+  <!-- Pre-link system tinyxml2 before libmujoco so ROS 2 FastDDS and MuJoCo resolve tinyxml2 consistently -->
+  <depend>tinyxml2_vendor</depend>
 
   <exec_depend>rviz2</exec_depend>
 

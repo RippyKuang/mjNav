@@ -2,6 +2,8 @@
 
 Clean ROS 2 `colcon` workspace using **MuJoCo** as a lightweight drop-in replacement for Gazebo, paired with **MuJoCo 3D rendering**, **RViz2** visualization, and **ICRA BARN** `mjcf_worlds`.
 
+> 📖 Detailed architecture & source-reading guide: [doc/REPO_GUIDE.md](doc/REPO_GUIDE.md) | 🛠️ Secondary development manual: [doc/DEVELOPMENT_GUIDE.md](doc/DEVELOPMENT_GUIDE.md)
+
 ## Workspace Layout
 
 ```text

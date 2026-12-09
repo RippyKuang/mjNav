@@ -1,0 +1,19 @@
+# ROS 2 colcon build artifacts
+build/
+install/
+log/
+
+# dataset
+BARN_dataset/
+
+# Profiling & benchmark outputs
+perf.data*
+*.perf
+*.csv
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+__pycache__/
+*.pyc

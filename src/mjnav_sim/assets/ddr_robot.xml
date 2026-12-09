@@ -1,0 +1,57 @@
+<mujoco model="ddr_robot">
+  <compiler angle="radian" autolimits="true"/>
+  <!-- 1. 改用 implicitfast，对关节 damping 和 velocity 的 kv 做隐式积分 -->
+  <option timestep="0.001" gravity="0 0 -9.81" integrator="implicitfast"/>
+
+  <default>
+    <geom condim="3" friction="0.9 0.005 0.0001"/>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 6" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
+    <geom name="floor" type="plane" size="20 20 0.1" rgba="0.88 0.90 0.92 1"/>
+
+    <!-- Differential-Drive Robot (track_width = 0.36m, wheel_radius = 0.08m) -->
+    <body name="chassis" pos="0 0 0.10">
+      <freejoint name="root"/>
+      <geom name="chassis_geom" type="box" size="0.20 0.15 0.05" mass="12.0"
+            rgba="0.16 0.45 0.78 1"/>
+      <geom name="heading_bar" type="box" pos="0.14 0 0.055" size="0.05 0.02 0.01"
+            mass="0.05" contype="0" conaffinity="0" rgba="0.95 0.35 0.15 1"/>
+
+      <body name="left_wheel" pos="0 0.18 -0.02">
+        <!-- 2. 增加 armature 模拟电机等效转子惯量，进一步提升数值稳定性 -->
+        <joint name="left_wheel_joint" type="hinge" axis="0 1 0"
+               damping="0.05" armature="0.01"/>
+        <geom name="left_wheel_geom" type="cylinder" size="0.08 0.025"
+              euler="1.5707963 0 0" mass="1.0" rgba="0.15 0.15 0.15 1"/>
+        <!-- 轮毂视觉标记，方便观察转动与打滑 -->
+        <geom name="left_wheel_rim" type="box" size="0.055 0.026 0.01" mass="0.001"
+              contype="0" conaffinity="0" rgba="0.85 0.85 0.85 1"/>
+      </body>
+
+      <body name="right_wheel" pos="0 -0.18 -0.02">
+        <joint name="right_wheel_joint" type="hinge" axis="0 1 0"
+               damping="0.05" armature="0.01"/>
+        <geom name="right_wheel_geom" type="cylinder" size="0.08 0.025"
+              euler="1.5707963 0 0" mass="1.0" rgba="0.15 0.15 0.15 1"/>
+        <geom name="right_wheel_rim" type="box" size="0.055 0.026 0.01" mass="0.001"
+              contype="0" conaffinity="0" rgba="0.85 0.85 0.85 1"/>
+      </body>
+
+      <!-- 3. priority="1" + condim="1" 覆盖地面高摩擦；抬高 1mm 让驱动轮承担主要正压力 -->
+      <geom name="front_caster" type="sphere" pos="0.16 0 -0.059" size="0.04"
+            mass="0.2" priority="1" condim="1" rgba="0.4 0.4 0.4 1"/>
+      <geom name="rear_caster" type="sphere" pos="-0.16 0 -0.059" size="0.04"
+            mass="0.2" priority="1" condim="1" rgba="0.4 0.4 0.4 1"/>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <!-- 4. 降低 kv 并补充力矩限幅 forcerange，避免阶跃指令拉爆摩擦 -->
+    <velocity name="left_wheel_vel" joint="left_wheel_joint"
+              kv="3.0" ctrlrange="-30 30" forcerange="-10 10"/>
+    <velocity name="right_wheel_vel" joint="right_wheel_joint"
+              kv="3.0" ctrlrange="-30 30" forcerange="-10 10"/>
+  </actuator>
+</mujoco>

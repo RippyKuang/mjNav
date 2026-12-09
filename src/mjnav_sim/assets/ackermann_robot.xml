@@ -1,0 +1,163 @@
+<mujoco model="ackermann_car">
+  <compiler angle="radian" coordinate="local" inertiafromgeom="auto"/>
+
+  <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="140" elevation="-25"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge"
+             rgb1="0.22 0.28 0.34" rgb2="0.16 0.21 0.26" markrgb="0.7 0.7 0.7"
+             width="300" height="300"/>
+    <material name="ground_mat" texture="groundplane" texuniform="true" texrepeat="5 5" reflectance="0.15"/>
+    <material name="chassis_mat" rgba="0.15 0.45 0.75 1"/>
+    <material name="bumper_mat" rgba="0.90 0.30 0.15 1"/>
+    <material name="tire_mat" rgba="0.15 0.15 0.15 1"/>
+    <material name="rim_mat" rgba="0.85 0.85 0.85 1"/>
+    <material name="knuckle_mat" rgba="0.50 0.50 0.55 1"/>
+  </asset>
+
+  <default>
+    <!-- 车辆与环境(contype=1)碰撞，车体与轮胎(contype=2, conaffinity=1)之间不自碰撞 -->
+    <default class="car_collision">
+      <geom contype="2" conaffinity="1"/>
+    </default>
+
+    <default class="wheel_geom">
+      <geom type="cylinder" size="0.08 0.025" quat="0.7071068 0.7071068 0 0"
+            mass="0.4" friction="0.9 0.005 0.001" condim="3"
+            solimp="0.9 0.95 0.001" solref="0.015 1"
+            contype="2" conaffinity="1" material="tire_mat"/>
+    </default>
+
+    <default class="wheel_rim">
+      <geom type="box" size="0.055 0.026 0.01" mass="0.001"
+            contype="0" conaffinity="0" material="rim_mat"/>
+    </default>
+
+    <default class="steer_joint">
+      <joint type="hinge" axis="0 0 1" range="-0.75 0.75" damping="0.5" armature="0.01"/>
+    </default>
+
+    <default class="wheel_joint">
+      <joint type="hinge" axis="0 1 0" damping="0.05" armature="0.01"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 4" dir="0 0 -1" directional="true"/>
+    <geom name="floor" type="plane" size="0 0 0.05" material="ground_mat"
+          friction="1.0 0.005 0.0001" contype="1" conaffinity="1"/>
+
+    <!-- base_link 位于后轴中心，z = 轮胎半径 0.08m -->
+    <body name="base_link" pos="0 0 0.08">
+      <freejoint name="root"/>
+      <inertial pos="0.25 0 0.02" mass="8.0" diaginertia="0.043 0.331 0.365"/>
+
+      <camera name="chase" mode="trackcom" pos="-1.5 0 0.8" xyaxes="0 -1 0 0.371 0 0.928"/>
+      <site name="rear_axle_site" pos="0 0 0" size="0.015" rgba="0 1 0 0.8"/>
+
+      <!-- 底盘主体 (长0.70m, 宽0.24m, 高0.08m) -->
+      <geom name="chassis" class="car_collision" type="box" pos="0.25 0 0.03"
+            size="0.35 0.12 0.04" material="chassis_mat"/>
+      <!-- 车头指示防撞梁 (+X 方向) -->
+      <geom name="front_bumper" class="car_collision" type="box" pos="0.61 0 0.03"
+            size="0.015 0.13 0.025" material="bumper_mat"/>
+      <!-- 前后车轴视觉杆 -->
+      <geom name="rear_axle_bar" type="cylinder" pos="0 0 0" size="0.012 0.17"
+            quat="0.7071068 0.7071068 0 0" contype="0" conaffinity="0" material="knuckle_mat"/>
+      <geom name="front_axle_bar" type="cylinder" pos="0.50 0 0" size="0.012 0.17"
+            quat="0.7071068 0.7071068 0 0" contype="0" conaffinity="0" material="knuckle_mat"/>
+
+      <!-- 虚拟中心转向杆 (用于接收自行车模型转角 delta，并可视化转向方向) -->
+      <body name="steer_center_body" pos="0.50 0 0.085">
+        <joint name="steer_center" type="hinge" axis="0 0 1" range="-0.55 0.55"
+               damping="0.5" armature="0.01"/>
+        <geom name="steer_indicator" type="box" pos="0.04 0 0" size="0.05 0.01 0.008"
+              mass="0.05" contype="0" conaffinity="0" material="bumper_mat"/>
+      </body>
+
+      <!-- 左前轮转向节 + 车轮 (L=0.50, W/2=+0.20) -->
+      <body name="fl_knuckle" pos="0.50 0.20 0">
+        <joint name="steer_fl" class="steer_joint"/>
+        <geom type="cylinder" size="0.015 0.02" mass="0.1"
+              contype="0" conaffinity="0" material="knuckle_mat"/>
+        <body name="fl_wheel" pos="0 0 0">
+          <joint name="wheel_fl" class="wheel_joint"/>
+          <geom name="fl_tire" class="wheel_geom"/>
+          <geom class="wheel_rim"/>
+        </body>
+      </body>
+
+      <!-- 右前轮转向节 + 车轮 (L=0.50, W/2=-0.20) -->
+      <body name="fr_knuckle" pos="0.50 -0.20 0">
+        <joint name="steer_fr" class="steer_joint"/>
+        <geom type="cylinder" size="0.015 0.02" mass="0.1"
+              contype="0" conaffinity="0" material="knuckle_mat"/>
+        <body name="fr_wheel" pos="0 0 0">
+          <joint name="wheel_fr" class="wheel_joint"/>
+          <geom name="fr_tire" class="wheel_geom"/>
+          <geom class="wheel_rim"/>
+        </body>
+      </body>
+
+      <!-- 左后驱动轮 (x=0, W/2=+0.20) -->
+      <body name="rl_wheel" pos="0 0.20 0">
+        <joint name="wheel_rl" class="wheel_joint"/>
+        <geom name="rl_tire" class="wheel_geom"/>
+        <geom class="wheel_rim"/>
+      </body>
+
+      <!-- 右后驱动轮 (x=0, W/2=-0.20) -->
+      <body name="rr_wheel" pos="0 -0.20 0">
+        <joint name="wheel_rr" class="wheel_joint"/>
+        <geom name="rr_tire" class="wheel_geom"/>
+        <geom class="wheel_rim"/>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- 阿克曼转向几何约束: c = W / (2L) = 0.4 -->
+  <!-- delta_fl = delta + c*delta^2 + c^2*delta^3 + (c^3 - c/3)*delta^4 -->
+  <!-- delta_fr = delta - c*delta^2 + c^2*delta^3 - (c^3 - c/3)*delta^4 -->
+  <equality>
+    <joint joint1="steer_fl" joint2="steer_center"
+           polycoef="0 1 0.4 0.16 -0.0693"
+           solref="0.005 1" solimp="0.95 0.99 0.001"/>
+    <joint joint1="steer_fr" joint2="steer_center"
+           polycoef="0 1 -0.4 0.16 0.0693"
+           solref="0.005 1" solimp="0.95 0.99 0.001"/>
+  </equality>
+
+  <!-- 开放式差速后驱: 两侧施加等力矩，允许转弯时内外轮自然差速 -->
+  <tendon>
+    <fixed name="rear_drive">
+      <joint joint="wheel_rl" coef="0.5"/>
+      <joint joint="wheel_rr" coef="0.5"/>
+    </fixed>
+  </tendon>
+
+  <actuator>
+    <!-- 驱动: 速度伺服控制 (如需纯力矩控制，可将 velocity 改为 motor 并去掉 kv) -->
+    <velocity name="drive_vel" tendon="rear_drive" kv="5.0"
+              ctrlrange="-50 50" forcerange="-30 30"/>
+    <!-- 转向: 位置伺服控制中心转角 delta -->
+    <position name="steer_pos" joint="steer_center" kp="60" kv="3"
+              ctrlrange="-0.55 0.55" forcerange="-15 15"/>
+  </actuator>
+
+  <sensor>
+    <framepos name="base_pos" objtype="site" objname="rear_axle_site"/>
+    <framequat name="base_quat" objtype="site" objname="rear_axle_site"/>
+    <velocimeter name="base_linvel" site="rear_axle_site"/>
+    <gyro name="base_angvel" site="rear_axle_site"/>
+    <accelerometer name="base_acc" site="rear_axle_site"/>
+    <jointpos name="steer_angle" joint="steer_center"/>
+    <tendonvel name="rear_wheel_vel" tendon="rear_drive"/>
+  </sensor>
+</mujoco>

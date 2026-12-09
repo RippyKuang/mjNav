@@ -9,8 +9,6 @@
 
 namespace mjnav_planners {
 
-// Day 01 Hands-On Skeleton: 2D Jump Point Search (strict No-Corner-Cutting)
-// Complete the // TODO blocks in src/jps_planner.cpp and verify against A* on 500x500 & BARN maps!
 class JpsPlanner final : public mjnav_core::BaseGlobalPlanner<JpsPlanner> {
  public:
   std::string nameImpl() const;

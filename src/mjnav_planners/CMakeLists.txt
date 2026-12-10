@@ -18,6 +18,7 @@ add_library(${PROJECT_NAME}
   src/astar_planner.cpp
   src/jps_planner.cpp
   src/grid_search_utils.cpp
+  src/dubins_rs_curve.cpp
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

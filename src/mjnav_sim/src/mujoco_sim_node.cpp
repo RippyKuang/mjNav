@@ -33,49 +33,63 @@
 #include "mjnav_sim/mujoco_renderer.hpp"
 #include "mjnav_sim/scene_composer.hpp"
 
-namespace {
+namespace
+{
 
-std::string stripPrefix(const std::string& s, const std::string& prefix) {
-  if (!prefix.empty() && s.rfind(prefix, 0) == 0) {
-    return s.substr(prefix.size());
+  std::string stripPrefix(const std::string &s, const std::string &prefix)
+  {
+    if (!prefix.empty() && s.rfind(prefix, 0) == 0)
+    {
+      return s.substr(prefix.size());
+    }
+    return s;
   }
-  return s;
-}
 
-std::vector<mjnav_sim::PathPoint3D> extractPathPoints(const nav_msgs::msg::Path& msg) {
-  std::vector<mjnav_sim::PathPoint3D> pts;
-  pts.reserve(msg.poses.size());
-  for (const auto& ps : msg.poses) {
-    pts.push_back({ps.pose.position.x, ps.pose.position.y, ps.pose.position.z});
+  std::vector<mjnav_sim::PathPoint3D> extractPathPoints(const nav_msgs::msg::Path &msg)
+  {
+    std::vector<mjnav_sim::PathPoint3D> pts;
+    pts.reserve(msg.poses.size());
+    for (const auto &ps : msg.poses)
+    {
+      pts.push_back({ps.pose.position.x, ps.pose.position.y, ps.pose.position.z});
+    }
+    return pts;
   }
-  return pts;
-}
 
-void getGeomRgba(const mjModel* m, int geom_id, float out_rgba[4]) {
-  const int mat_id = m->geom_matid[geom_id];
-  if (mat_id >= 0 && mat_id < m->nmat) {
-    for (int i = 0; i < 4; ++i) out_rgba[i] = m->mat_rgba[4 * mat_id + i];
-  } else {
-    for (int i = 0; i < 4; ++i) out_rgba[i] = m->geom_rgba[4 * geom_id + i];
+  void getGeomRgba(const mjModel *m, int geom_id, float out_rgba[4])
+  {
+    const int mat_id = m->geom_matid[geom_id];
+    if (mat_id >= 0 && mat_id < m->nmat)
+    {
+      for (int i = 0; i < 4; ++i)
+        out_rgba[i] = m->mat_rgba[4 * mat_id + i];
+    }
+    else
+    {
+      for (int i = 0; i < 4; ++i)
+        out_rgba[i] = m->geom_rgba[4 * geom_id + i];
+    }
+    if (out_rgba[3] <= 0.01f)
+    {
+      out_rgba[3] = 1.0f;
+    }
   }
-  if (out_rgba[3] <= 0.01f) {
-    out_rgba[3] = 1.0f;
-  }
-}
 
-void populateGeomShapeAndColor(const mjModel* m,
-                               int geom_id,
-                               visualization_msgs::msg::Marker& marker,
-                               bool clip_cylinder_ground) {
-  float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
-  getGeomRgba(m, geom_id, rgba);
-  marker.color.r = rgba[0];
-  marker.color.g = rgba[1];
-  marker.color.b = rgba[2];
-  marker.color.a = rgba[3];
+  void populateGeomShapeAndColor(const mjModel *m,
+                                 int geom_id,
+                                 visualization_msgs::msg::Marker &marker,
+                                 bool clip_cylinder_ground)
+  {
+    float rgba[4] = {0.5f, 0.5f, 0.5f, 1.0f};
+    getGeomRgba(m, geom_id, rgba);
+    marker.color.r = rgba[0];
+    marker.color.g = rgba[1];
+    marker.color.b = rgba[2];
+    marker.color.a = rgba[3];
 
-  const mjtNum* sz = m->geom_size + 3 * geom_id;
-  switch (m->geom_type[geom_id]) {
+    const mjtNum *sz = m->geom_size + 3 * geom_id;
+    switch (m->geom_type[geom_id])
+    {
     case mjGEOM_BOX:
       marker.type = visualization_msgs::msg::Marker::CUBE;
       marker.scale.x = 2.0 * sz[0];
@@ -89,20 +103,24 @@ void populateGeomShapeAndColor(const mjModel* m,
       marker.scale.z = 2.0 * sz[0];
       break;
     case mjGEOM_CYLINDER:
-    case mjGEOM_CAPSULE: {
+    case mjGEOM_CAPSULE:
+    {
       marker.type = visualization_msgs::msg::Marker::CYLINDER;
       const double r = sz[0];
       const double half_h = (m->geom_type[geom_id] == mjGEOM_CAPSULE) ? (sz[1] + r) : sz[1];
       marker.scale.x = 2.0 * r;
       marker.scale.y = 2.0 * r;
-      if (clip_cylinder_ground) {
+      if (clip_cylinder_ground)
+      {
         const double gz = marker.pose.position.z;
         const double top = gz + half_h;
         const double bot = std::max(0.0, gz - half_h);
         const double height = std::max(0.02, top - bot);
         marker.scale.z = height;
         marker.pose.position.z = bot + 0.5 * height;
-      } else {
+      }
+      else
+      {
         marker.scale.z = 2.0 * half_h;
       }
       break;
@@ -113,14 +131,16 @@ void populateGeomShapeAndColor(const mjModel* m,
       marker.scale.y = std::max(0.05, 2.0 * sz[1]);
       marker.scale.z = std::max(0.05, 2.0 * sz[2]);
       break;
+    }
   }
-}
 
-}  // namespace
+} // namespace
 
-class MujocoSimNode : public rclcpp::Node {
- public:
-  MujocoSimNode() : Node("mujoco_sim_node") {
+class MujocoSimNode : public rclcpp::Node
+{
+public:
+  MujocoSimNode() : Node("mujoco_sim_node")
+  {
     world_xml_ = declare_parameter<std::string>("world_xml", "");
     robot_xml_ = declare_parameter<std::string>("robot_xml", "");
     const std::string robot_type_str = declare_parameter<std::string>("robot_type", "auto");
@@ -151,7 +171,8 @@ class MujocoSimNode : public rclcpp::Node {
     snapshot_path_ = declare_parameter<std::string>("snapshot_path", "");
     snapshot_delay_s_ = declare_parameter<double>("snapshot_delay_s", 1.5);
 
-    if (world_xml_.empty()) {
+    if (world_xml_.empty())
+    {
       throw std::runtime_error("Parameter 'world_xml' must be provided.");
     }
 
@@ -168,7 +189,8 @@ class MujocoSimNode : public rclcpp::Node {
     scene_ = mjnav_sim::SceneComposer::compose(cfg);
     m_ = scene_.model;
     d_ = mj_makeData(m_);
-    if (!d_) {
+    if (!d_)
+    {
       mj_deleteModel(m_);
       scene_.model = nullptr;
       throw std::runtime_error("mj_makeData failed.");
@@ -177,12 +199,16 @@ class MujocoSimNode : public rclcpp::Node {
 
     is_robot_geom_.assign(static_cast<size_t>(m_->ngeom), 0);
     is_obstacle_geom_.assign(static_cast<size_t>(m_->ngeom), 0);
-    for (int g : scene_.robot_geom_ids) is_robot_geom_[static_cast<size_t>(g)] = 1;
-    for (int g : scene_.obstacle_geom_ids) is_obstacle_geom_[static_cast<size_t>(g)] = 1;
+    for (int g : scene_.robot_geom_ids)
+      is_robot_geom_[static_cast<size_t>(g)] = 1;
+    for (int g : scene_.obstacle_geom_ids)
+      is_obstacle_geom_[static_cast<size_t>(g)] = 1;
 
-    for (int j = 0; j < m_->njnt; ++j) {
-      if (m_->jnt_type[j] == mjJNT_HINGE || m_->jnt_type[j] == mjJNT_SLIDE) {
-        const char* jname = mj_id2name(m_, mjOBJ_JOINT, j);
+    for (int j = 0; j < m_->njnt; ++j)
+    {
+      if (m_->jnt_type[j] == mjJNT_HINGE || m_->jnt_type[j] == mjJNT_SLIDE)
+      {
+        const char *jname = mj_id2name(m_, mjOBJ_JOINT, j);
         std::string name = jname ? stripPrefix(jname, scene_.robot_prefix) : ("joint_" + std::to_string(j));
         joint_ids_.push_back(j);
         joint_names_.push_back(std::move(name));
@@ -200,43 +226,43 @@ class MujocoSimNode : public rclcpp::Node {
 
     // Subscriptions.
     cmd_sub_ = create_subscription<geometry_msgs::msg::Twist>(
-        "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist::SharedPtr msg) {
+        "/cmd_vel", 10, [this](const geometry_msgs::msg::Twist::SharedPtr msg)
+        {
           std::lock_guard<std::mutex> lk(sim_mutex_);
-          cmd_queue_.push_back({d_->time + actuator_delay_s_, msg->linear.x, msg->angular.z});
-        });
+          cmd_queue_.push_back({d_->time + actuator_delay_s_, msg->linear.x, msg->angular.z}); });
 
     global_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-        "/global_path", 10, [this](const nav_msgs::msg::Path::SharedPtr msg) {
+        "/global_path", 10, [this](const nav_msgs::msg::Path::SharedPtr msg)
+        {
           {
             std::lock_guard<std::mutex> lk(path_mutex_);
             global_path_pts_ = extractPathPoints(*msg);
           }
-          publishPathMarkers();
-        });
+          publishPathMarkers(); });
 
     local_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-        "/local_path", 10, [this](const nav_msgs::msg::Path::SharedPtr msg) {
+        "/local_path", 10, [this](const nav_msgs::msg::Path::SharedPtr msg)
+        {
           std::lock_guard<std::mutex> lk(path_mutex_);
-          local_path_pts_ = extractPathPoints(*msg);
-        });
+          local_path_pts_ = extractPathPoints(*msg); });
 
     auto latched_qos = rclcpp::QoS(rclcpp::KeepLast(1)).transient_local().reliable();
     ref_path_sub_ = create_subscription<nav_msgs::msg::Path>(
-        "/barn_reference_path", latched_qos, [this](const nav_msgs::msg::Path::SharedPtr msg) {
+        "/barn_reference_path", latched_qos, [this](const nav_msgs::msg::Path::SharedPtr msg)
+        {
           {
             std::lock_guard<std::mutex> lk(path_mutex_);
             ref_path_pts_ = extractPathPoints(*msg);
           }
-          publishPathMarkers();
-        });
+          publishPathMarkers(); });
 
     clicked_point_sub_ = create_subscription<geometry_msgs::msg::PointStamped>(
-        "/clicked_point", 10, [this](const geometry_msgs::msg::PointStamped::SharedPtr msg) {
-          addDrawnPoint(msg->point.x, msg->point.y);
-        });
+        "/clicked_point", 10, [this](const geometry_msgs::msg::PointStamped::SharedPtr msg)
+        { addDrawnPoint(msg->point.x, msg->point.y); });
 
     goal_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
-        "/goal_pose", 10, [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg) {
+        "/goal_pose", 10, [this](const geometry_msgs::msg::PoseStamped::SharedPtr msg)
+        {
           const auto& q = msg->pose.orientation;
           const double yaw =
               std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
@@ -247,14 +273,13 @@ class MujocoSimNode : public rclcpp::Node {
             goal_y_ = msg->pose.position.y;
             goal_yaw_ = yaw;
           }
-          publishPathMarkers();
-        });
+          publishPathMarkers(); });
 
     clear_paths_sub_ = create_subscription<std_msgs::msg::Empty>(
-        "/clear_paths", 10, [this](const std_msgs::msg::Empty::SharedPtr) {
+        "/clear_paths", 10, [this](const std_msgs::msg::Empty::SharedPtr)
+        {
           clearDrawnPath();
-          clearTrajectory();
-        });
+          clearTrajectory(); });
 
     // Publishers.
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("/odom", 10);
@@ -291,42 +316,54 @@ class MujocoSimNode : public rclcpp::Node {
                 enable_viewer_ ? "enabled" : "disabled");
   }
 
-  ~MujocoSimNode() override {
-    if (timer_) timer_->cancel();
+  ~MujocoSimNode() override
+  {
+    if (timer_)
+      timer_->cancel();
     std::lock_guard<std::mutex> lk(sim_mutex_);
-    if (d_) {
+    if (d_)
+    {
       mj_deleteData(d_);
       d_ = nullptr;
     }
-    if (m_) {
+    if (m_)
+    {
       mj_deleteModel(m_);
       m_ = nullptr;
     }
   }
 
   bool viewerEnabled() const noexcept { return enable_viewer_; }
-  const mjModel* model() const noexcept { return m_; }
-  const mjData* data() const noexcept { return d_; }
-  std::mutex& simMutex() noexcept { return sim_mutex_; }
-  const mjnav_sim::ComposedScene& scene() const noexcept { return scene_; }
+  const mjModel *model() const noexcept { return m_; }
+  const mjData *data() const noexcept { return d_; }
+  std::mutex &simMutex() noexcept { return sim_mutex_; }
+  const mjnav_sim::ComposedScene &scene() const noexcept { return scene_; }
   int viewerWidth() const noexcept { return viewer_width_; }
   int viewerHeight() const noexcept { return viewer_height_; }
   bool cameraFollow() const noexcept { return camera_follow_; }
-  const std::string& snapshotPath() const noexcept { return snapshot_path_; }
+  const std::string &snapshotPath() const noexcept { return snapshot_path_; }
   double snapshotDelayS() const noexcept { return snapshot_delay_s_; }
 
-  mjnav_sim::ViewerCallbacks makeViewerCallbacks() {
+  mjnav_sim::ViewerCallbacks makeViewerCallbacks()
+  {
     mjnav_sim::ViewerCallbacks cb;
-    cb.on_reset = [this]() { resetSimulation(); };
-    cb.on_clear_trajectory = [this]() { clearTrajectory(); };
-    cb.on_clear_drawn_path = [this]() { clearDrawnPath(); };
-    cb.on_toggle_pause = [this]() { paused_.store(!paused_.load()); };
-    cb.on_add_drawn_point = [this](double x, double y) { addDrawnPoint(x, y); };
-    cb.on_set_goal_point = [this](double x, double y) { publishGoalPoint(x, y); };
+    cb.on_reset = [this]()
+    { resetSimulation(); };
+    cb.on_clear_trajectory = [this]()
+    { clearTrajectory(); };
+    cb.on_clear_drawn_path = [this]()
+    { clearDrawnPath(); };
+    cb.on_toggle_pause = [this]()
+    { paused_.store(!paused_.load()); };
+    cb.on_add_drawn_point = [this](double x, double y)
+    { addDrawnPoint(x, y); };
+    cb.on_set_goal_point = [this](double x, double y)
+    { publishGoalPoint(x, y); };
     return cb;
   }
 
-  mjnav_sim::RenderPaths snapshotRenderPaths() {
+  mjnav_sim::RenderPaths snapshotRenderPaths()
+  {
     std::lock_guard<std::mutex> lk(path_mutex_);
     mjnav_sim::RenderPaths rp;
     rp.trajectory = trajectory_pts_;
@@ -341,7 +378,8 @@ class MujocoSimNode : public rclcpp::Node {
     return rp;
   }
 
-  mjnav_sim::RenderHudState snapshotHudState() {
+  mjnav_sim::RenderHudState snapshotHudState()
+  {
     std::lock_guard<std::mutex> lk(sim_mutex_);
     mjnav_sim::RenderHudState hud;
     hud.world_name = world_label_;
@@ -362,7 +400,8 @@ class MujocoSimNode : public rclcpp::Node {
     return hud;
   }
 
-  void addDrawnPoint(double x, double y) {
+  void addDrawnPoint(double x, double y)
+  {
     {
       std::lock_guard<std::mutex> lk(path_mutex_);
       drawn_path_pts_.push_back({x, y, 0.05});
@@ -373,7 +412,8 @@ class MujocoSimNode : public rclcpp::Node {
                 drawn_path_pts_.size());
   }
 
-  void clearDrawnPath() {
+  void clearDrawnPath()
+  {
     {
       std::lock_guard<std::mutex> lk(path_mutex_);
       drawn_path_pts_.clear();
@@ -382,7 +422,8 @@ class MujocoSimNode : public rclcpp::Node {
     publishPathMarkers();
   }
 
-  void clearTrajectory() {
+  void clearTrajectory()
+  {
     double rx = 0.0, ry = 0.0;
     {
       std::lock_guard<std::mutex> lk(sim_mutex_);
@@ -397,7 +438,8 @@ class MujocoSimNode : public rclcpp::Node {
     publishTrajectoryPath(currentSimStamp());
   }
 
-  void resetSimulation() {
+  void resetSimulation()
+  {
     {
       std::lock_guard<std::mutex> lk(sim_mutex_);
       clock_time_offset_ += d_->time;
@@ -418,7 +460,8 @@ class MujocoSimNode : public rclcpp::Node {
                 scene_.spawn_y, scene_.spawn_yaw);
   }
 
-  void publishGoalPoint(double x, double y) {
+  void publishGoalPoint(double x, double y)
+  {
     double yaw = 0.0;
     {
       std::lock_guard<std::mutex> lk(sim_mutex_);
@@ -436,32 +479,42 @@ class MujocoSimNode : public rclcpp::Node {
     RCLCPP_INFO(get_logger(), "Published /goal_pose (%.2f, %.2f, yaw=%.2f)", x, y, yaw);
   }
 
- private:
-  struct DelayedCmd {
+private:
+  struct DelayedCmd
+  {
     double apply_time;
     double v;
     double omega;
   };
 
-  rclcpp::Time currentSimStamp() {
+  rclcpp::Time currentSimStamp()
+  {
     std::lock_guard<std::mutex> lk(sim_mutex_);
     const double t = clock_time_offset_ + (d_ ? d_->time : 0.0);
     return rclcpp::Time(static_cast<int64_t>(t * 1e9), RCL_ROS_TIME);
   }
 
-  void applyControlLocked() {
-    if (scene_.resolved_type == mjnav_sim::RobotType::DDR) {
+  void applyControlLocked()
+  {
+    if (scene_.resolved_type == mjnav_sim::RobotType::DDR)
+    {
       d_->ctrl[scene_.left_wheel_act_id] =
           (active_v_ - 0.5 * wheel_base_ * active_omega_) / wheel_radius_;
       d_->ctrl[scene_.right_wheel_act_id] =
           (active_v_ + 0.5 * wheel_base_ * active_omega_) / wheel_radius_;
-    } else {
+    }
+    else
+    {
       d_->ctrl[scene_.drive_vel_act_id] = active_v_ / wheel_radius_;
       double delta = 0.0;
-      if (ackermann_cmd_mode_ == "direct_steer") {
+      if (ackermann_cmd_mode_ == "direct_steer")
+      {
         delta = std::clamp(active_omega_, -max_steer_angle_, max_steer_angle_);
-      } else {
-        if (std::abs(active_omega_) >= 1e-6) {
+      }
+      else
+      {
+        if (std::abs(active_omega_) >= 1e-6)
+        {
           const double v_sign = (active_v_ >= 0.0) ? 1.0 : -1.0;
           const double v_eff =
               (std::abs(active_v_) >= 0.05) ? active_v_ : std::copysign(0.15, v_sign);
@@ -473,7 +526,8 @@ class MujocoSimNode : public rclcpp::Node {
     }
   }
 
-  void onTimer() {
+  void onTimer()
+  {
     nav_msgs::msg::Odometry odom;
     geometry_msgs::msg::TransformStamped tf;
     sensor_msgs::msg::JointState js;
@@ -484,13 +538,17 @@ class MujocoSimNode : public rclcpp::Node {
 
     {
       std::lock_guard<std::mutex> lk(sim_mutex_);
-      if (!m_ || !d_) return;
+      if (!m_ || !d_)
+        return;
 
-      if (!paused_.load()) {
+      if (!paused_.load())
+      {
         const int substeps =
             std::max(1, static_cast<int>(std::round((1.0 / pub_rate_hz_) / m_->opt.timestep)));
-        for (int s = 0; s < substeps; ++s) {
-          while (!cmd_queue_.empty() && cmd_queue_.front().apply_time <= d_->time + 1e-9) {
+        for (int s = 0; s < substeps; ++s)
+        {
+          while (!cmd_queue_.empty() && cmd_queue_.front().apply_time <= d_->time + 1e-9)
+          {
             active_v_ = cmd_queue_.front().v;
             active_omega_ = cmd_queue_.front().omega;
             cmd_queue_.pop_front();
@@ -500,14 +558,17 @@ class MujocoSimNode : public rclcpp::Node {
         }
       }
 
-      for (int i = 0; i < d_->ncon; ++i) {
+      for (int i = 0; i < d_->ncon; ++i)
+      {
         const int g1 = d_->contact[i].geom1;
         const int g2 = d_->contact[i].geom2;
-        if (g1 >= 0 && g2 >= 0 && g1 < m_->ngeom && g2 < m_->ngeom) {
+        if (g1 >= 0 && g2 >= 0 && g1 < m_->ngeom && g2 < m_->ngeom)
+        {
           if ((is_robot_geom_[static_cast<size_t>(g1)] &&
                is_obstacle_geom_[static_cast<size_t>(g2)]) ||
               (is_robot_geom_[static_cast<size_t>(g2)] &&
-               is_obstacle_geom_[static_cast<size_t>(g1)])) {
+               is_obstacle_geom_[static_cast<size_t>(g1)]))
+          {
             collision = true;
             break;
           }
@@ -556,13 +617,15 @@ class MujocoSimNode : public rclcpp::Node {
       js.name = joint_names_;
       js.position.reserve(joint_ids_.size());
       js.velocity.reserve(joint_ids_.size());
-      for (int j : joint_ids_) {
+      for (int j : joint_ids_)
+      {
         js.position.push_back(d_->qpos[m_->jnt_qposadr[j]]);
         js.velocity.push_back(d_->qvel[m_->jnt_dofadr[j]]);
       }
 
       robot_markers.markers.reserve(scene_.robot_geom_ids.size());
-      for (size_t idx = 0; idx < scene_.robot_geom_ids.size(); ++idx) {
+      for (size_t idx = 0; idx < scene_.robot_geom_ids.size(); ++idx)
+      {
         const int gid = scene_.robot_geom_ids[idx];
         visualization_msgs::msg::Marker mk;
         mk.header.stamp = sim_stamp;
@@ -580,7 +643,8 @@ class MujocoSimNode : public rclcpp::Node {
         mk.pose.orientation.y = gq[2];
         mk.pose.orientation.z = gq[3];
         populateGeomShapeAndColor(m_, gid, mk, false);
-        if (collision && gid == scene_.robot_geom_ids.front()) {
+        if (collision && gid == scene_.robot_geom_ids.front())
+        {
           mk.color.r = 0.95f;
           mk.color.g = 0.20f;
           mk.color.b = 0.15f;
@@ -589,7 +653,8 @@ class MujocoSimNode : public rclcpp::Node {
       }
     }
 
-    if (publish_clock_) {
+    if (publish_clock_)
+    {
       rosgraph_msgs::msg::Clock clk;
       clk.clock = sim_stamp;
       clock_pub_->publish(clk);
@@ -597,7 +662,8 @@ class MujocoSimNode : public rclcpp::Node {
 
     odom_pub_->publish(odom);
     tf_broadcaster_->sendTransform(tf);
-    if (!js.name.empty()) {
+    if (!js.name.empty())
+    {
       joint_state_pub_->publish(js);
     }
     publishRobotMarker(sim_stamp, collision);
@@ -606,7 +672,8 @@ class MujocoSimNode : public rclcpp::Node {
     std_msgs::msg::Bool col_msg;
     col_msg.data = collision;
     collision_pub_->publish(col_msg);
-    if (collision) {
+    if (collision)
+    {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 500,
                            "Robot obstacle collision at sim t=%.2fs!",
                            sim_stamp.seconds());
@@ -618,22 +685,26 @@ class MujocoSimNode : public rclcpp::Node {
       std::lock_guard<std::mutex> lk(path_mutex_);
       if (trajectory_pts_.empty() ||
           std::hypot(rx - trajectory_pts_.back().x, ry - trajectory_pts_.back().y) >=
-              trajectory_min_dist_) {
+              trajectory_min_dist_)
+      {
         trajectory_pts_.push_back({rx, ry, 0.04});
         if (trajectory_max_points_ > 0 &&
-            static_cast<int>(trajectory_pts_.size()) > trajectory_max_points_) {
+            static_cast<int>(trajectory_pts_.size()) > trajectory_max_points_)
+        {
           trajectory_pts_.erase(trajectory_pts_.begin());
         }
         traj_updated = true;
       }
     }
     ++tick_count_;
-    if (traj_updated || (tick_count_ % 25 == 0)) {
+    if (traj_updated || (tick_count_ % 25 == 0))
+    {
       publishTrajectoryPath(sim_stamp);
     }
   }
 
-  void publishRobotMarker(const rclcpp::Time& stamp, bool collision) {
+  void publishRobotMarker(const rclcpp::Time &stamp, bool collision)
+  {
     visualization_msgs::msg::Marker m;
     m.header.stamp = stamp;
     m.header.frame_id = "base_link";
@@ -641,23 +712,29 @@ class MujocoSimNode : public rclcpp::Node {
     m.id = 0;
     m.type = visualization_msgs::msg::Marker::CUBE;
     m.action = visualization_msgs::msg::Marker::ADD;
-    if (scene_.resolved_type == mjnav_sim::RobotType::Ackermann) {
+    if (scene_.resolved_type == mjnav_sim::RobotType::Ackermann)
+    {
       m.pose.position.x = 0.25;
       m.pose.position.z = 0.03;
       m.scale.x = 0.70;
       m.scale.y = 0.24;
       m.scale.z = 0.08;
-    } else {
+    }
+    else
+    {
       m.scale.x = 0.40;
       m.scale.y = 0.30;
       m.scale.z = 0.10;
     }
     m.pose.orientation.w = 1.0;
-    if (collision) {
+    if (collision)
+    {
       m.color.r = 0.95f;
       m.color.g = 0.18f;
       m.color.b = 0.15f;
-    } else {
+    }
+    else
+    {
       m.color.r = 0.16f;
       m.color.g = 0.55f;
       m.color.b = 0.88f;
@@ -666,14 +743,16 @@ class MujocoSimNode : public rclcpp::Node {
     marker_pub_->publish(m);
   }
 
-  void publishWorldMarkers() {
+  void publishWorldMarkers()
+  {
     visualization_msgs::msg::MarkerArray arr;
     visualization_msgs::msg::Marker clear_all;
     clear_all.action = visualization_msgs::msg::Marker::DELETEALL;
     arr.markers.push_back(clear_all);
 
     const rclcpp::Time zero_stamp(0, 0, RCL_ROS_TIME);
-    for (size_t idx = 0; idx < scene_.obstacle_geom_ids.size(); ++idx) {
+    for (size_t idx = 0; idx < scene_.obstacle_geom_ids.size(); ++idx)
+    {
       const int gid = scene_.obstacle_geom_ids[idx];
       visualization_msgs::msg::Marker mk;
       mk.header.stamp = zero_stamp;
@@ -694,23 +773,28 @@ class MujocoSimNode : public rclcpp::Node {
     world_markers_pub_->publish(arr);
   }
 
-  void publishPathMsg(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr& pub,
-                      const std::vector<mjnav_sim::PathPoint3D>& pts,
-                      const rclcpp::Time& stamp) {
+  void publishPathMsg(const rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr &pub,
+                      const std::vector<mjnav_sim::PathPoint3D> &pts,
+                      const rclcpp::Time &stamp)
+  {
     nav_msgs::msg::Path msg;
     msg.header.stamp = stamp;
     msg.header.frame_id = "map";
     msg.poses.reserve(pts.size());
-    for (size_t i = 0; i < pts.size(); ++i) {
+    for (size_t i = 0; i < pts.size(); ++i)
+    {
       geometry_msgs::msg::PoseStamped ps;
       ps.header = msg.header;
       ps.pose.position.x = pts[i].x;
       ps.pose.position.y = pts[i].y;
       ps.pose.position.z = pts[i].z;
       double yaw = 0.0;
-      if (i + 1 < pts.size()) {
+      if (i + 1 < pts.size())
+      {
         yaw = std::atan2(pts[i + 1].y - pts[i].y, pts[i + 1].x - pts[i].x);
-      } else if (i > 0) {
+      }
+      else if (i > 0)
+      {
         yaw = std::atan2(pts[i].y - pts[i - 1].y, pts[i].x - pts[i - 1].x);
       }
       ps.pose.orientation.w = std::cos(0.5 * yaw);
@@ -720,7 +804,8 @@ class MujocoSimNode : public rclcpp::Node {
     pub->publish(msg);
   }
 
-  void publishTrajectoryPath(const rclcpp::Time& stamp) {
+  void publishTrajectoryPath(const rclcpp::Time &stamp)
+  {
     std::vector<mjnav_sim::PathPoint3D> copy;
     {
       std::lock_guard<std::mutex> lk(path_mutex_);
@@ -729,7 +814,8 @@ class MujocoSimNode : public rclcpp::Node {
     publishPathMsg(traj_pub_, copy, stamp);
   }
 
-  void publishDrawnPath() {
+  void publishDrawnPath()
+  {
     std::vector<mjnav_sim::PathPoint3D> copy;
     {
       std::lock_guard<std::mutex> lk(path_mutex_);
@@ -738,7 +824,8 @@ class MujocoSimNode : public rclcpp::Node {
     publishPathMsg(drawn_path_pub_, copy, rclcpp::Time(0, 0, RCL_ROS_TIME));
   }
 
-  void publishPathMarkers() {
+  void publishPathMarkers()
+  {
     std::vector<mjnav_sim::PathPoint3D> ref_copy, global_copy, drawn_copy;
     bool has_goal = false;
     double gx = 0.0, gy = 0.0, gyaw = 0.0;
@@ -761,8 +848,9 @@ class MujocoSimNode : public rclcpp::Node {
     const rclcpp::Time stamp(0, 0, RCL_ROS_TIME);
     int next_id = 1;
 
-    auto addEndpointSphere = [&](const mjnav_sim::PathPoint3D& pt, const std::string& ns, float r,
-                                 float g, float b, double scale) {
+    auto addEndpointSphere = [&](const mjnav_sim::PathPoint3D &pt, const std::string &ns, float r,
+                                 float g, float b, double scale)
+    {
       visualization_msgs::msg::Marker mk;
       mk.header.stamp = stamp;
       mk.header.frame_id = "map";
@@ -784,15 +872,18 @@ class MujocoSimNode : public rclcpp::Node {
       arr.markers.push_back(std::move(mk));
     };
 
-    if (!ref_copy.empty()) {
+    if (!ref_copy.empty())
+    {
       addEndpointSphere(ref_copy.front(), "reference_endpoints", 0.1f, 0.95f, 0.25f, 0.14);
       addEndpointSphere(ref_copy.back(), "reference_endpoints", 0.15f, 0.68f, 1.0f, 0.16);
     }
-    if (!global_copy.empty()) {
+    if (!global_copy.empty())
+    {
       addEndpointSphere(global_copy.front(), "global_endpoints", 0.1f, 0.95f, 0.25f, 0.14);
       addEndpointSphere(global_copy.back(), "global_endpoints", 1.0f, 0.55f, 0.05f, 0.16);
     }
-    if (!drawn_copy.empty()) {
+    if (!drawn_copy.empty())
+    {
       visualization_msgs::msg::Marker spheres;
       spheres.header.stamp = stamp;
       spheres.header.frame_id = "map";
@@ -819,7 +910,8 @@ class MujocoSimNode : public rclcpp::Node {
       line.scale.x = 0.05;
       line.color = spheres.color;
 
-      for (const auto& pt : drawn_copy) {
+      for (const auto &pt : drawn_copy)
+      {
         geometry_msgs::msg::Point gp;
         gp.x = pt.x;
         gp.y = pt.y;
@@ -828,12 +920,14 @@ class MujocoSimNode : public rclcpp::Node {
         line.points.push_back(gp);
       }
       arr.markers.push_back(std::move(spheres));
-      if (line.points.size() >= 2) {
+      if (line.points.size() >= 2)
+      {
         arr.markers.push_back(std::move(line));
       }
     }
 
-    if (has_goal) {
+    if (has_goal)
+    {
       visualization_msgs::msg::Marker goal_arrow;
       goal_arrow.header.stamp = stamp;
       goal_arrow.header.frame_id = "map";
@@ -865,8 +959,8 @@ class MujocoSimNode : public rclcpp::Node {
   std::string robot_label_;
 
   mjnav_sim::ComposedScene scene_;
-  mjModel* m_{nullptr};
-  mjData* d_{nullptr};
+  mjModel *m_{nullptr};
+  mjData *d_{nullptr};
   std::mutex sim_mutex_;
 
   std::vector<uint8_t> is_robot_geom_;
@@ -935,41 +1029,51 @@ class MujocoSimNode : public rclcpp::Node {
   rclcpp::TimerBase::SharedPtr timer_;
 };
 
-int main(int argc, char** argv) {
+int main(int argc, char **argv)
+{
   rclcpp::init(argc, argv);
   auto node = std::make_shared<MujocoSimNode>();
 
-  if (node->viewerEnabled()) {
+  if (node->viewerEnabled())
+  {
     mjnav_sim::MujocoRenderer renderer;
-    const auto& scene = node->scene();
+    const auto &scene = node->scene();
     const double distance = scene.is_barn_world ? 10.5 : 7.5;
     const double elevation = -50.0;
     const double azimuth = 90.0;
 
     if (renderer.init(node->model(), "mjNav MuJoCo Simulator", node->viewerWidth(),
                       node->viewerHeight(), scene.world_center_x, scene.world_center_y, distance,
-                      elevation, azimuth, node->cameraFollow(), node->makeViewerCallbacks())) {
+                      elevation, azimuth, node->cameraFollow(), node->makeViewerCallbacks()))
+    {
       rclcpp::executors::SingleThreadedExecutor exec;
       exec.add_node(node);
-      std::thread ros_thread([&exec]() { exec.spin(); });
+      std::thread ros_thread([&exec]()
+                             { exec.spin(); });
 
       const auto start_wall = std::chrono::steady_clock::now();
       bool snapshot_saved = node->snapshotPath().empty();
 
-      while (rclcpp::ok() && renderer.isOpen()) {
+      while (rclcpp::ok() && renderer.isOpen())
+      {
         const auto paths = node->snapshotRenderPaths();
         const auto hud = node->snapshotHudState();
         renderer.renderOnce(node->model(), node->data(), node->simMutex(), scene.root_qpos_adr,
                             paths, hud);
 
-        if (!snapshot_saved) {
+        if (!snapshot_saved)
+        {
           const double elapsed =
               std::chrono::duration<double>(std::chrono::steady_clock::now() - start_wall).count();
-          if (elapsed >= node->snapshotDelayS()) {
-            if (renderer.saveSnapshotPPM(node->snapshotPath())) {
+          if (elapsed >= node->snapshotDelayS())
+          {
+            if (renderer.saveSnapshotPPM(node->snapshotPath()))
+            {
               RCLCPP_INFO(node->get_logger(), "Saved MuJoCo render snapshot to %s",
                           node->snapshotPath().c_str());
-            } else {
+            }
+            else
+            {
               RCLCPP_WARN(node->get_logger(), "Failed to save snapshot to %s",
                           node->snapshotPath().c_str());
             }
@@ -979,7 +1083,8 @@ int main(int argc, char** argv) {
       }
 
       rclcpp::shutdown();
-      if (ros_thread.joinable()) ros_thread.join();
+      if (ros_thread.joinable())
+        ros_thread.join();
       renderer.shutdown();
       return 0;
     }

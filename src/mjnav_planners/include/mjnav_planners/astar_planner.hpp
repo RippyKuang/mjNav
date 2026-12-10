@@ -1,10 +1,10 @@
 #pragma once
 
-#include <cstdint>
 #include <string>
 #include <vector>
 
 #include "mjnav_core/base_global_planner.hpp"
+#include "mjnav_planners/detail/grid_search_utils.hpp"
 
 namespace mjnav_planners {
 
@@ -26,12 +26,8 @@ class AStarPlanner final : public mjnav_core::BaseGlobalPlanner<AStarPlanner> {
                 mjnav_core::PlanMetrics* metrics = nullptr);
 
  private:
-  bool isInflatedOccupied(int gx, int gy) const noexcept;
-  double octileHeuristicM(int x1, int y1, int x2, int y2) const noexcept;
-
   double inflation_radius_m_{0.20};
-  mjnav_core::GridMapView map_;
-  std::vector<uint8_t> inflated_occ_;
+  detail::InflatedGrid grid_;
 };
 
 }  // namespace mjnav_planners

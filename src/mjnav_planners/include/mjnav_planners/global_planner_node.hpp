@@ -10,6 +10,8 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <tf2_ros/buffer.hpp>
+#include <tf2_ros/transform_listener.hpp>
 
 #include "mjnav_planners/astar_planner.hpp"
 #include "mjnav_planners/jps_planner.hpp"
@@ -33,13 +35,16 @@ class GlobalPlannerNode : public rclcpp::Node {
   void onMap(const nav_msgs::msg::OccupancyGrid::SharedPtr msg);
   void onOdom(const nav_msgs::msg::Odometry::SharedPtr msg);
   void onGoal(const geometry_msgs::msg::PoseStamped::SharedPtr msg);
+  void publishPath(const std::string& frame_id);
 
   static PlannerVariant makePlanner(std::string planner_type, double inflation_radius);
 
   PlannerVariant planner_;
+  tf2_ros::Buffer tf_buffer_;
+  tf2_ros::TransformListener tf_listener_;
   nav_msgs::msg::OccupancyGrid::SharedPtr latest_map_;
-  mjnav_core::Pose2D current_pose_{};
-  bool has_odom_{false};
+  // Keep the odometry pose's original frame and timestamp; transform on each goal.
+  nav_msgs::msg::Odometry::ConstSharedPtr latest_odom_;
   std::vector<mjnav_core::Pose2D> path_buf_;
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;

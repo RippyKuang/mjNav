@@ -124,7 +124,7 @@ class MyPlanner final : public mjnav_core::BaseGlobalPlanner<MyPlanner> {
 }  // namespace mjnav_planners
 ```
 
-> **补全 Day 01 JPS 提示**：打开 [jps_planner.hpp](../src/mjnav_planners/include/mjnav_planners/jps_planner.hpp) 与 [jps_planner.cpp](../src/mjnav_planners/src/jps_planner.cpp)，接口已经适配为 `nameImpl` / `setMapImpl` / `planImpl`。注意 `setMapImpl` 内部不要直接依赖原始 `map_.data` 做无膨胀搜索——如果你要直接实车/仿真避障，记得加上和 [astar_planner.cpp](../src/mjnav_planners/src/astar_planner.cpp#L35-L58) 一样的圆形障碍膨胀，并把每次搜索的时间步长 `search_id_` 懒重置用起来以保持零堆分配。
+> **JPS 实现参考**：[jps_planner.hpp](../src/mjnav_planners/include/mjnav_planners/jps_planner.hpp) 与 [jps_planner.cpp](../src/mjnav_planners/src/jps_planner.cpp) 已完成严格不切角的 JPS。A* 和 JPS 共用 [InflatedGrid](../src/mjnav_planners/include/mjnav_planners/detail/grid_search_utils.hpp)，保持占据判断、圆形膨胀和邻域规则一致。JPS 在 `setMapImpl` 预分配节点池与索引堆，通过 `search_id_` 懒重置支持重复搜索；调用方也预留输出路径容量时，规划热路径无需堆分配。算法输入与输出坐标均属于地图消息的 frame，TF2 转换在 ROS 包装层完成，旋转栅格原点由 `GridMapView` 处理。
 
 ### 2.3 注册进 `mjnav_planners` 库与 `global_planner_node`
 
@@ -139,6 +139,15 @@ class MyPlanner final : public mjnav_core::BaseGlobalPlanner<MyPlanner> {
    ```
 
 ### 2.4 脱离 ROS 的离线基准测试（推荐做 JPS vs A* 对比）
+
+现有回归用例在 [test_planners.cpp](../src/mjnav_planners/test/test_planners.cpp)，包括小图穷举、随机地图与 Dijkstra 最短路径对照、重复搜索和斜向禁切角等；[test_ros_conversions.cpp](../src/mjnav_planners/test/test_ros_conversions.cpp) 验证不同 frame、时间戳和旋转栅格的处理。运行：
+
+```bash
+colcon test --packages-select mjnav_planners
+colcon test-result --verbose
+```
+
+基准对比应使用相同膨胀半径、栅格和起终点；`expanded_nodes` 对 JPS 表示从 Open 堆弹出的跳点数量，不包含射线探测经过的所有栅格。
 
 在 `src/mjnav_planners/CMakeLists.txt` 增加一个纯 C++ 测试目标（直接链接 `${PROJECT_NAME}` 与 `mjnav_core`，不依赖 `rclcpp`），直接读入 `BARN_dataset/grid_files/grid_*.npy` 做百倍速循环压测与 `perf` 火焰图分析：
 

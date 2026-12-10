@@ -18,7 +18,7 @@ mjNav/
 │   └── REPO_GUIDE.md                 # 本文档
 └── src/
     ├── mjnav_core/                   # 第 1 层：Header-only 纯 C++17 CRTP 接口与零拷贝类型
-    ├── mjnav_planners/               # 第 2 层：算法实现（Naive A*, JPS 骨架）与规划 ROS 节点
+    ├── mjnav_planners/               # 第 2 层：算法实现（Naive A*, JPS）与规划 ROS 节点
     └── mjnav_sim/                    # 第 3 层：MuJoCo 动态拼装、3D GLFW 渲染、地图服务与 RViz2 桥
 ```
 
@@ -225,9 +225,11 @@ class BaseGlobalPlanner {
 ### `mjnav_planners`（规划算法与 ROS 包装层）
 | 文件 | 职责与要点 |
 | :--- | :--- |
-| [astar_planner.hpp](../src/mjnav_planners/include/mjnav_planners/astar_planner.hpp) / [astar_planner.cpp](../src/mjnav_planners/src/astar_planner.cpp) | 已实现的 Naive 2D A*（声明与实现分离，含圆形膨胀核 `setMapImpl`、8 邻域严格不切角、Octile 启发式与相同 `f` 值的 `g` 决胜） |
-| [jps_planner.hpp](../src/mjnav_planners/include/mjnav_planners/jps_planner.hpp) / [jps_planner.cpp](../src/mjnav_planners/src/jps_planner.cpp) | Day 01 留白骨架（已适配 CRTP，声明在 `.hpp`，`// TODO` 实现写在 `.cpp`） |
-| [global_planner_node.hpp](../src/mjnav_planners/include/mjnav_planners/global_planner_node.hpp) / [global_planner_node.cpp](../src/mjnav_planners/src/global_planner_node.cpp) | `PlannerVariant` + `std::visit` 包装节点，订阅 `/map`、`/odom`、`/goal_pose`，发布 `/global_path` |
+| [astar_planner.hpp](../src/mjnav_planners/include/mjnav_planners/astar_planner.hpp) / [astar_planner.cpp](../src/mjnav_planners/src/astar_planner.cpp) | Naive 2D A*（8 邻域严格不切角、Octile 启发式与相同 `f` 值的 `g` 决胜） |
+| [jps_planner.hpp](../src/mjnav_planners/include/mjnav_planners/jps_planner.hpp) / [jps_planner.cpp](../src/mjnav_planners/src/jps_planner.cpp) | 严格不切角的 JPS（自然/强制邻居剪枝、跳点扫描、预分配索引堆、`search_id_` 懒重置与稠密路径回溯） |
+| [grid_search_utils.hpp](../src/mjnav_planners/include/mjnav_planners/detail/grid_search_utils.hpp) | A* 与 JPS 共用的圆形障碍膨胀、邻域约束和路径端点处理 |
+| [global_planner_node.hpp](../src/mjnav_planners/include/mjnav_planners/global_planner_node.hpp) / [global_planner_node.cpp](../src/mjnav_planners/src/global_planner_node.cpp) | `PlannerVariant` + `std::visit` 包装节点，用 TF2 将带时间戳的 `/odom`、`/goal_pose` 转到 `/map` 的实际 frame，并在该 frame 发布 `/global_path` |
+| [ros_conversions.cpp](../src/mjnav_planners/src/ros_conversions.cpp) | ROS 消息转换与校验，支持带平面 yaw 的栅格原点，拒绝无效地图和不可变换的位姿 |
 
 ### `mjnav_sim`（仿真、渲染与地图层）
 | 文件 | 职责与要点 |

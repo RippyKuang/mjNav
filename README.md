@@ -12,7 +12,7 @@ mjNav/
 └── src/
     ├── mjnav_core/       # CRTP static interfaces (Global / Local / Control / Safety) & zero-copy types
     ├── mjnav_sim/        # Dynamic mjSpec scene composer, MuJoCo 3D viewer + path drawing, RViz2 bridge & map server
-    └── mjnav_planners/   # Hands-on algorithm sandbox (Day 01 JPS starts as // TODO skeleton)
+    └── mjnav_planners/   # Pure C++ A* / JPS global planners, TF2-aware ROS 2 wrapper
 ```
 
 ## Build & Run
@@ -81,5 +81,25 @@ ros2 topic pub -r 10 /cmd_vel geometry_msgs/msg/Twist "{linear: {x: 0.5}, angula
 | `/path_markers` | `visualization_msgs/msg/MarkerArray` | Waypoint spheres, line strip, and `/goal_pose` arrow |
 | `/sim/collision` | `std_msgs/msg/Bool` | Real-time robot-vs-obstacle contact flag |
 
-## Day 01 Task
-Open `src/mjnav_planners/include/mjnav_planners/jps_planner.hpp` and complete the `// TODO(Day 01)` sections, then click **2D Goal Pose** in RViz2 (or **`Ctrl + Left-Click`** in MuJoCo) to visualize `/global_path`.
+## Global Planners (A* and JPS)
+
+Choose the planner at launch (A* is the default):
+
+```bash
+ros2 launch mjnav_sim mjnav_sim.launch.py planner_type:=jps inflation_radius:=0.20
+```
+
+Click **2D Goal Pose** in RViz2 (or **`Ctrl + Left-Click`** in MuJoCo) to visualize `/global_path`.
+Both planners use the same circular obstacle inflation, 8-connected movement and strict no-corner-cutting rules.
+JPS uses a preallocated node pool, an indexed open heap and lazy per-search initialization; it reconstructs dense paths for downstream trajectory optimizers.
+
+The planner transforms stamped odometry and goal poses with TF2 into the actual `/map` message frame.
+Planar grid origins with nonzero yaw are supported; invalid maps or missing transforms are reported instead of assuming equal coordinates.
+The published path uses the map frame. A failed planning request publishes an empty path.
+
+Run the offline planner and TF2 conversion regression tests:
+
+```bash
+colcon test --packages-select mjnav_planners
+colcon test-result --verbose
+```

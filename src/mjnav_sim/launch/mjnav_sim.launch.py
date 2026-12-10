@@ -224,6 +224,6 @@ def generate_launch_description():
         DeclareLaunchArgument("planner_type", default_value="astar",
                               description="Global planner type: astar or jps"),
         DeclareLaunchArgument("inflation_radius", default_value="0.20",
-                              description="Obstacle inflation radius in meters for A*"),
+                              description="Obstacle inflation radius in meters for A* and JPS"),
         OpaqueFunction(function=_launch_setup),
     ])

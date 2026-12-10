@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -70,6 +71,13 @@ struct GridMapView {
   double origin_x{0.0};
   double origin_y{0.0};
   int8_t occ_threshold{50};
+  // Yaw of the grid axes in the map's coordinate frame.
+  double origin_yaw{0.0};
+
+  inline bool validGeometry() const noexcept {
+    return width > 0 && height > 0 && std::isfinite(resolution) && resolution > 0.0 &&
+           std::isfinite(origin_x) && std::isfinite(origin_y) && std::isfinite(origin_yaw);
+  }
 
   inline bool inBounds(int gx, int gy) const noexcept {
     return gx >= 0 && gx < width && gy >= 0 && gy < height;
@@ -77,19 +85,32 @@ struct GridMapView {
 
   inline bool isOccupied(int gx, int gy) const noexcept {
     if (!inBounds(gx, gy) || data == nullptr) return true;
-    const int8_t val = data[gy * width + gx];
+    const int8_t val = data[static_cast<std::size_t>(gy) * width + gx];
     return val > occ_threshold || val < 0;
   }
 
   inline bool worldToGrid(double wx, double wy, int& gx, int& gy) const noexcept {
-    gx = static_cast<int>(std::floor((wx - origin_x) / resolution));
-    gy = static_cast<int>(std::floor((wy - origin_y) / resolution));
-    return inBounds(gx, gy);
+    if (!validGeometry()) return false;
+    const double dx = wx - origin_x;
+    const double dy = wy - origin_y;
+    const double c = std::cos(origin_yaw);
+    const double s = std::sin(origin_yaw);
+    const double x = (c * dx + s * dy) / resolution;
+    const double y = (-s * dx + c * dy) / resolution;
+    // Check the continuous coordinates before converting to int (also rejects NaN/Inf).
+    if (!(x >= 0.0 && x < width && y >= 0.0 && y < height)) return false;
+    gx = static_cast<int>(x);
+    gy = static_cast<int>(y);
+    return true;
   }
 
   inline void gridToWorld(int gx, int gy, double& wx, double& wy) const noexcept {
-    wx = origin_x + (static_cast<double>(gx) + 0.5) * resolution;
-    wy = origin_y + (static_cast<double>(gy) + 0.5) * resolution;
+    const double x = (static_cast<double>(gx) + 0.5) * resolution;
+    const double y = (static_cast<double>(gy) + 0.5) * resolution;
+    const double c = std::cos(origin_yaw);
+    const double s = std::sin(origin_yaw);
+    wx = origin_x + c * x - s * y;
+    wy = origin_y + s * x + c * y;
   }
 };
 

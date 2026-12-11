@@ -33,6 +33,120 @@ namespace mjnav_planners
             return {delta_x * cos_th + delta_y * sin_th, -delta_x * sin_th + delta_y * cos_th, mod2pi(th_e - th_s)};
         }
 
+        auto dubinsLSL(const mjnav_core::Pose2D uni_target)
+        {
+            auto [x, y, phi] = uni_target;
+            double u, theta;
+            polar(x - std::sin(phi), y - 1 + std::cos(phi), u, theta);
+            struct
+            {
+                double t = 0.0;
+                double u = 0.0;
+                double v = 0.0;
+                bool success = true;
+            } result{mod2pi(theta), u, mod2pi(phi - theta)};
+
+            return result;
+        }
+
+        auto dubinsLSR(const mjnav_core::Pose2D uni_target)
+        {
+            auto [x, y, phi] = uni_target;
+            double rho, theta;
+
+            struct
+            {
+                double t = 0.0;
+                double u = 0.0;
+                double v = 0.0;
+                bool success = true;
+            } result;
+
+            polar(x + std::sin(phi), y - 1 - std::cos(phi), rho, theta);
+            if (rho < 2)
+            {
+                result.success = false;
+                return result;
+            }
+
+            result.u = std::sqrt(std::max(0.0, rho * rho - 4));
+            result.t = mod2pi(theta + std::atan2(2.0, result.u));
+            result.v = mod2pi(result.t - phi);
+
+            return result;
+        }
+
+        auto dubinsLRL(const mjnav_core::Pose2D uni_target)
+        {
+            auto [x, y, phi] = uni_target;
+            double rho, theta;
+
+            struct
+            {
+                double t = 0.0;
+                double u = 0.0;
+                double v = 0.0;
+                bool success = true;
+            } result;
+
+            polar(x - std::sin(phi), y - 1 + std::cos(phi), rho, theta);
+            if (rho > 4)
+            {
+                result.success = false;
+                return result;
+            }
+
+            result.u = 2.0 * M_PI - 2.0 * std::asin(std::clamp(rho / 4.0, 0.0, 1.0));
+            result.t = mod2pi(theta + result.u / 2);
+            result.v = mod2pi(phi - result.t + result.u);
+
+            return result;
+        }
+
+        constexpr CurveSegType flipSeg(CurveSegType s) noexcept
+        {
+            return (s == CurveSegType::kLeft) ? CurveSegType::kRight : (s == CurveSegType::kRight) ? CurveSegType::kLeft
+                                                                                                   : CurveSegType::kStraight;
+        }
+
+        template <auto Solver, CurveSegType S1, CurveSegType S2, CurveSegType S3>
+        struct DubinsWord
+        {
+            template <bool Reflected, typename Callback>
+            static void trySolve(const mjnav_core::Pose2D &uni_target, Callback &&on_valid)
+            {
+                const auto [t, u, v, ok] = [&]
+                {
+                    if constexpr (Reflected)
+                    {
+                        const auto [x, y, phi] = uni_target;
+                        return Solver(mjnav_core::Pose2D{x, -y, mod2pi(-phi)});
+                    }
+                    else
+                    {
+                        return Solver(uni_target);
+                    }
+                }();
+
+                if (!ok)
+                    return;
+
+                constexpr std::array<CurveSegType, 3> types = Reflected
+                                                                  ? std::array{flipSeg(S1), flipSeg(S2), flipSeg(S3)}
+                                                                  : std::array{S1, S2, S3};
+
+                on_valid(types, std::array{t, u, v});
+            }
+        };
+
+        template <typename... Words, typename Callback>
+        void runWithReflect(const mjnav_core::Pose2D &uni_target, Callback &&on_valid)
+        {
+            ((Words::template trySolve<false>(uni_target, on_valid),
+              Words::template trySolve<true>(uni_target, on_valid)),
+             ...);
+        }
+
     }
 
     CurvePath makeCurvePath(const std::array<CurveSegType, 5> &raw_types,
@@ -235,118 +349,34 @@ namespace mjnav_planners
         }
     }
 
-    auto dubinsLSL(const mjnav_core::Pose2D uni_target)
+    CurvePath solveDubins(const mjnav_core::Pose2D &start,
+                          const mjnav_core::Pose2D &goal,
+                          double turning_radius_m,
+                          const CurveCostWeights &weights = {}) noexcept
     {
-        auto [x, y, phi] = uni_target;
-        double u, theta;
-        polar(x - std::sin(phi), y - 1 + std::cos(phi), u, theta);
-        struct
-        {
-            double t = 0.0;
-            double u = 0.0;
-            double v = 0.0;
-            bool success = true;
-        } result{mod2pi(theta), u, mod2pi(phi - theta)};
+        if (turning_radius_m <= 0.0)
+            return CurvePath{};
+        const auto uni_target = uniform(start, goal, turning_radius_m);
 
-        return result;
-    }
+        using W_LSL = DubinsWord<&dubinsLSL, CurveSegType::kLeft, CurveSegType::kStraight, CurveSegType::kLeft>;
+        using W_LSR = DubinsWord<&dubinsLSR, CurveSegType::kLeft, CurveSegType::kStraight, CurveSegType::kRight>;
+        using W_LRL = DubinsWord<&dubinsLRL, CurveSegType::kLeft, CurveSegType::kRight, CurveSegType::kLeft>;
 
-    auto dubinsLSR(const mjnav_core::Pose2D uni_target)
-    {
-        auto [x, y, phi] = uni_target;
-        double rho, theta;
-
-        struct
-        {
-            double t = 0.0;
-            double u = 0.0;
-            double v = 0.0;
-            bool success = true;
-        } result;
-
-        polar(x + std::sin(phi), y - 1 - std::cos(phi), rho, theta);
-        if (rho < 2)
-        {
-            result.success = false;
-            return result;
-        }
-
-        result.u = std::sqrt(std::max(0.0, rho * rho - 4));
-        result.t = mod2pi(theta + std::atan2(2.0, result.u));
-        result.v = mod2pi(result.t - phi);
-
-        return result;
-    }
-
-    auto dubinsLRL(const mjnav_core::Pose2D uni_target)
-    {
-        auto [x, y, phi] = uni_target;
-        double rho, theta;
-
-        struct
-        {
-            double t = 0.0;
-            double u = 0.0;
-            double v = 0.0;
-            bool success = true;
-        } result;
-
-        polar(x - std::sin(phi), y - 1 + std::cos(phi), rho, theta);
-        if (rho > 4)
-        {
-            result.success = false;
-            return result;
-        }
-
-        result.u = 2.0 * M_PI - 2.0 * std::asin(std::clamp(rho / 4.0, 0.0, 1.0));
-        result.t = mod2pi(theta + result.u / 2);
-        result.v = mod2pi(phi - result.t + result.u);
-
-        return result;
-    }
-
-    constexpr CurveSegType flipSeg(CurveSegType s) noexcept
-    {
-        return (s == CurveSegType::kLeft) ? CurveSegType::kRight : (s == CurveSegType::kRight) ? CurveSegType::kLeft
-                                                                                : CurveSegType::kStraight;
-    }
-
-    template <auto Solver, CurveSegType S1, CurveSegType S2, CurveSegType S3>
-    struct DubinsWord
-    {
-        template <bool Reflected, typename Callback>
-        static void trySolve(const mjnav_core::Pose2D &uni_target, Callback &&on_valid)
-        {
-            const auto [t, u, v, ok] = [&]
+        CurvePath best; 
+        runWithReflect<W_LSL, W_LSR, W_LRL>(
+            uni_target,
+            [&](const auto &types3, const auto &lens3)
             {
-                if constexpr (Reflected)
+                const CurvePath cand = makeCurvePath(
+                    {types3[0], types3[1], types3[2], CurveSegType::kNone, CurveSegType::kNone},
+                    {lens3[0], lens3[1], lens3[2], 0.0, 0.0},
+                    turning_radius_m, weights);
+                if (cand.cost < best.cost)
                 {
-                    const auto [x, y, phi] = uni_target;
-                    return Solver(mjnav_core::Pose2D{x, -y, mod2pi(-phi)});
+                    best = cand;
                 }
-                else
-                {
-                    return Solver(uni_target);
-                }
-            }();
-
-            if (!ok)
-                return;
-
-            constexpr std::array<SegType, 3> types = Reflected
-                                                         ? std::array{flipSeg(S1), flipSeg(S2), flipSeg(S3)}
-                                                         : std::array{S1, S2, S3};
-
-            on_valid(types, std::array{t, u, v});
-        }
-    };
-
-    template <typename... Words, typename Callback>
-    void runWithReflect(const mjnav_core::Pose2D &uni_target, Callback &&on_valid)
-    {
-        ((Words::template trySolve<false>(uni_target, on_valid),
-          Words::template trySolve<true>(uni_target, on_valid)),
-         ...);
+            });
+        return best;
     }
 
 }

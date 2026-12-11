@@ -29,16 +29,17 @@ namespace mjnav_planners
             {
                 path.types[curr_seg] = type;
                 path.lengths_unit[curr_seg] = raw_len_unit;
-                path.num_segs = curr_seg++;
                 if (curr_seg > 0 && std::signbit(raw_len_unit) != std::signbit(last_length))
                     path.num_cusps++;
+
                 path.total_length_m += abs_len_unit;
 
                 double weight_reverse = raw_len_unit < 0 ? weights.reverse_penalty : 1;
-                double weight_steer = (path.types[i] != CurveSegType::kStraight) ? weights.steer_penalty : 1.0;
+                double weight_steer = (type != CurveSegType::kStraight) ? weights.steer_penalty : 1.0;
 
                 path.cost += weight_reverse * weight_steer * abs_len_unit;
-                last_length = raw_lengths_unit[i];
+                last_length = raw_len_unit;
+                curr_seg++;
             }
         }
         if (path.num_segs == 0)
@@ -52,6 +53,141 @@ namespace mjnav_planners
         path.cost = path.cost * turning_radius_m + path.num_cusps * weights.gear_switch_penalty;
 
         return path;
+    }
+
+    mjnav_core::Pose2D advanceSegment(const mjnav_core::Pose2D &pose,
+                                      CurveSegType type,
+                                      double signed_len_unit,
+                                      double turning_radius_m) noexcept
+
+    {
+        const double x0 = pose.x;
+        const double y0 = pose.y;
+
+        const auto sc = [](double theta)
+        {
+            return std::make_pair(std::sin(theta), std::cos(theta));
+        };
+
+        const double theta = pose.theta;
+        double theta_;
+        const auto [s_theta, c_theta] = sc(theta);
+
+        switch (type)
+        {
+        case CurveSegType::kStraight:
+            double step = signed_len_unit * turning_radius_m;
+            return mjnav_core::Pose2D{x0 + step * c_theta, y0 + step * s_theta, theta};
+
+        case CurveSegType::kLeft:
+            theta_ = theta + signed_len_unit;
+            const auto [s_, c_] = sc(theta_);
+            return mjnav_core::Pose2D{x0 + turning_radius_m * (s_ - s_theta), y0 - turning_radius_m * (c_ - c_theta), std::atan2(s_, c_)};
+        case CurveSegType::kRight:
+            theta_ = theta - signed_len_unit;
+            const auto [_s, _c] = sc(theta_);
+            return mjnav_core::Pose2D{x0 - turning_radius_m * (_s - s_theta), y0 + turning_radius_m * (_c - c_theta), std::atan2(_s, _c)};
+        default:
+            return mjnav_core::Pose2D{};
+        }
+    }
+
+    mjnav_core::TrajectoryPoint evaluateCurveAt(const mjnav_core::Pose2D &start,
+                                                const CurvePath &path,
+                                                double arc_s_m) noexcept
+    {
+        double s = std::clamp(arc_s_m, 0.0, path.total_length_m);
+        mjnav_core::Pose2D curr_pos = start;
+        mjnav_core::Pose2D end_pose = {};
+        mjnav_core::TrajectoryPoint pt;
+        double rem_m = s;
+
+        const double r = path.turning_radius_m;
+        for (int i = 0; i < path.num_segs; i++)
+        {
+            const CurveSegType type = path.types[i];
+            const double l_i = path.lengths_unit[i];
+            const double curr_len = l_i * r;
+
+            if (rem_m > curr_len && i < path.num_segs - 1)
+            {
+                curr_pos = advanceSegment(curr_pos, type, l_i, r);
+                rem_m -= curr_len;
+            }
+            else
+            {
+                double part_l = std::copysign(rem_m / r, l_i);
+                end_pose = advanceSegment(curr_pos, type, part_l, r);
+                pt.x = end_pose.x;
+                pt.y = end_pose.y;
+                pt.theta = end_pose.theta;
+                pt.s = s;
+                pt.direction = (l_i > 0 || std::abs(l_i) < path.kEpsLen) ? 1 : -1;
+                switch (type)
+                {
+                case CurveSegType::kLeft:
+                    pt.kappa = +1.0 / r;
+                    break;
+                case CurveSegType::kRight:
+                    pt.kappa = -1.0 / r;
+                    break;
+                }
+
+                return pt;
+            }
+        }
+
+        return pt;
+    }
+
+    void sampleCurveTrajectory(const mjnav_core::Pose2D &start,
+                               const CurvePath &path,
+                               double step_m,
+                               mjnav_core::Trajectory &out_traj)
+    {
+        out_traj.clear();
+        if (!path.valid() || step_m < 0)
+            return;
+        out_traj.total_length = path.total_length_m;
+        out_traj.points.emplace_back(evaluateCurveAt(start, path, 0.0));
+        mjnav_core::Pose2D seg_pose = start;
+        double seg_s0 = 0.0;
+        const double r = path.turning_radius_m;
+        for (int i = 0; i < path.num_segs - 1; i++)
+        {
+
+            const CurveSegType type = path.types[i];
+            const double l_i = path.lengths_unit[i];
+            const double curr_len = l_i * r;
+
+            int N = std::max(1, static_cast<int>(std::floor(curr_len / step_m)));
+            for (int j = 1; j < N + 1; j++)
+            {
+                double alpha = static_cast<double>(j) / N;
+                seg_pose = advanceSegment(seg_pose, type, alpha * l_i, r);
+                mjnav_core::TrajectoryPoint pt;
+
+                pt.x = seg_pose.x;
+                pt.y = seg_pose.y;
+                pt.theta = seg_pose.theta;
+                pt.s = seg_s0 + alpha * curr_len;
+
+                pt.direction = (l_i > 0 || std::abs(l_i) < path.kEpsLen) ? 1 : -1;
+                switch (type)
+                {
+                case CurveSegType::kLeft:
+                    pt.kappa = +1.0 / r;
+                    break;
+                case CurveSegType::kRight:
+                    pt.kappa = -1.0 / r;
+                    break;
+                }
+                out_traj.points.push_back(pt);
+            }
+
+            seg_pose = advanceSegment(seg_pose, type, l_i, r);
+            seg_s0 += curr_len;
+        }
     }
 
 }

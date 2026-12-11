@@ -352,7 +352,7 @@ namespace mjnav_planners
     CurvePath solveDubins(const mjnav_core::Pose2D &start,
                           const mjnav_core::Pose2D &goal,
                           double turning_radius_m,
-                          const CurveCostWeights &weights = {}) noexcept
+                          const CurveCostWeights &weights) noexcept
     {
         if (turning_radius_m <= 0.0)
             return CurvePath{};

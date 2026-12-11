@@ -19,7 +19,7 @@ add_library(${PROJECT_NAME}
   src/jps_planner.cpp
   src/grid_search_utils.cpp
   src/dubins_rs_curve.cpp
-  src/rs_heuristic.lut.cpp
+  src/rs_heuristic_lut.cpp
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

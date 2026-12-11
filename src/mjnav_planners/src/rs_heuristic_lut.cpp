@@ -2,7 +2,7 @@
 
 namespace mjnav_planners
 {
-    void RsHeuristicLut::build(const RsLutConfig &cfg, unsigned int num_threads)
+    void RsHeuristicLut::build(const RsLutConfig &cfg)
     {
         cfg_ = cfg;
         half_bins_ = std::max(1, static_cast<int>(std::lround(cfg.max_range_unit / cfg.xy_step_unit)));

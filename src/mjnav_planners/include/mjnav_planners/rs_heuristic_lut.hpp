@@ -95,17 +95,7 @@ namespace mjnav_planners
             if (!(radi > 0.0) || !std::isfinite(radi))
                 return 0.0;
 
-            auto mod2pi = [](double th) noexcept
-            {
-                constexpr double kTwoPi = 2.0 * M_PI;
-                double r = std::fmod(th, kTwoPi);
-                if (r < 0.0)
-                {
-                    r += kTwoPi;
-                }
-                return (r >= kTwoPi) ? 0.0 : r;
-            };
-
+          
             const auto [x_s, y_s, th_s] = start;
             const auto [x_e, y_e, th_e] = goal;
 
@@ -115,9 +105,8 @@ namespace mjnav_planners
             const double sin_th = std::sin(th_s);
             const double ux = delta_x * cos_th + delta_y * sin_th;
             const double uy = -delta_x * sin_th + delta_y * cos_th;
-            const double phi = mod2pi(th_e - th_s);
-
-            return queryUnit(ux, uy, phi) * radi;;
+    
+            return queryUnit(ux, uy, th_e - th_s) * radi;
         }
 
     private:

@@ -1,5 +1,7 @@
 #include <mjnav_planners/dubins_rs_curve.hpp>
 #include <cmath>
+#include <algorithm>
+#include <utility>
 
 namespace mjnav_planners
 {
@@ -42,6 +44,9 @@ namespace mjnav_planners
                 curr_seg++;
             }
         }
+
+        path.num_segs = curr_seg;
+
         if (path.num_segs == 0)
         {
             path.types[0] = CurveSegType::kStraight;
@@ -76,19 +81,24 @@ namespace mjnav_planners
         switch (type)
         {
         case CurveSegType::kStraight:
+        {
             double step = signed_len_unit * turning_radius_m;
-            return mjnav_core::Pose2D{x0 + step * c_theta, y0 + step * s_theta, theta};
-
+            return mjnav_core::Pose2D{x0 + step * c_theta, y0 + step * s_theta, std::atan2(s_theta, c_theta)};
+        }
         case CurveSegType::kLeft:
+        {
             theta_ = theta + signed_len_unit;
             const auto [s_, c_] = sc(theta_);
             return mjnav_core::Pose2D{x0 + turning_radius_m * (s_ - s_theta), y0 - turning_radius_m * (c_ - c_theta), std::atan2(s_, c_)};
+        }
         case CurveSegType::kRight:
+        {
             theta_ = theta - signed_len_unit;
             const auto [_s, _c] = sc(theta_);
             return mjnav_core::Pose2D{x0 - turning_radius_m * (_s - s_theta), y0 + turning_radius_m * (_c - c_theta), std::atan2(_s, _c)};
+        }
         default:
-            return mjnav_core::Pose2D{};
+            return pose;
         }
     }
 
@@ -107,7 +117,7 @@ namespace mjnav_planners
         {
             const CurveSegType type = path.types[i];
             const double l_i = path.lengths_unit[i];
-            const double curr_len = l_i * r;
+            const double curr_len = std::abs(l_i) * r;
 
             if (rem_m > curr_len && i < path.num_segs - 1)
             {
@@ -146,30 +156,30 @@ namespace mjnav_planners
                                mjnav_core::Trajectory &out_traj)
     {
         out_traj.clear();
-        if (!path.valid() || step_m < 0)
+        if (!path.valid() || step_m <= 0)
             return;
         out_traj.total_length = path.total_length_m;
         out_traj.points.emplace_back(evaluateCurveAt(start, path, 0.0));
         mjnav_core::Pose2D seg_pose = start;
         double seg_s0 = 0.0;
         const double r = path.turning_radius_m;
-        for (int i = 0; i < path.num_segs - 1; i++)
+        for (int i = 0; i < path.num_segs; i++)
         {
 
             const CurveSegType type = path.types[i];
             const double l_i = path.lengths_unit[i];
-            const double curr_len = l_i * r;
+            const double curr_len = std::abs(l_i) * r;
 
-            int N = std::max(1, static_cast<int>(std::floor(curr_len / step_m)));
+            int N = std::max(1, static_cast<int>(std::ceil(curr_len / step_m)));
             for (int j = 1; j < N + 1; j++)
             {
                 double alpha = static_cast<double>(j) / N;
-                seg_pose = advanceSegment(seg_pose, type, alpha * l_i, r);
+                const auto p = advanceSegment(seg_pose, type, alpha * l_i, r);
                 mjnav_core::TrajectoryPoint pt;
 
-                pt.x = seg_pose.x;
-                pt.y = seg_pose.y;
-                pt.theta = seg_pose.theta;
+                pt.x = p.x;
+                pt.y = p.y;
+                pt.theta = p.theta;
                 pt.s = seg_s0 + alpha * curr_len;
 
                 pt.direction = (l_i > 0 || std::abs(l_i) < path.kEpsLen) ? 1 : -1;

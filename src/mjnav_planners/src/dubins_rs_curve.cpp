@@ -6,6 +6,35 @@
 namespace mjnav_planners
 {
 
+    namespace
+    {
+        double mod2pi(double th) noexcept
+        {
+            double r = std::fmod(th, 2 * M_PI);
+
+            return (r < 0.0) ? (r + 2 * M_PI) : r;
+        }
+
+        void polar(double x, double y, double &r, double &th)
+        {
+            r = std::hypot(x, y);
+            th = std::atan2(y, x);
+        }
+
+        mjnav_core::Pose2D uniform(const mjnav_core::Pose2D &start, const mjnav_core::Pose2D &end, const double radi)
+        {
+            auto [x_s, y_s, th_s] = start;
+            auto [x_e, y_e, th_e] = end;
+
+            const double delta_x = (x_e - x_s) / radi;
+            const double delta_y = (y_e - y_s) / radi;
+            const double cos_th = std::cos(th_s);
+            const double sin_th = std::sin(th_s);
+            return {delta_x * cos_th + delta_y * sin_th, -delta_x * sin_th + delta_y * cos_th, mod2pi(th_e - th_s)};
+        }
+
+    }
+
     CurvePath makeCurvePath(const std::array<CurveSegType, 5> &raw_types,
                             const std::array<double, 5> &raw_lengths_unit,
                             double turning_radius_m,
@@ -141,6 +170,8 @@ namespace mjnav_planners
                 case CurveSegType::kRight:
                     pt.kappa = -1.0 / r;
                     break;
+                default:
+                    break;
                 }
 
                 return pt;
@@ -160,6 +191,8 @@ namespace mjnav_planners
             return;
         out_traj.total_length = path.total_length_m;
         out_traj.points.emplace_back(evaluateCurveAt(start, path, 0.0));
+        if (path.total_length_m < CurvePath::kEpsLen)
+            return;
         mjnav_core::Pose2D seg_pose = start;
         double seg_s0 = 0.0;
         const double r = path.turning_radius_m;
@@ -191,6 +224,8 @@ namespace mjnav_planners
                 case CurveSegType::kRight:
                     pt.kappa = -1.0 / r;
                     break;
+                default:
+                    break;
                 }
                 out_traj.points.push_back(pt);
             }
@@ -198,6 +233,120 @@ namespace mjnav_planners
             seg_pose = advanceSegment(seg_pose, type, l_i, r);
             seg_s0 += curr_len;
         }
+    }
+
+    auto dubinsLSL(const mjnav_core::Pose2D uni_target)
+    {
+        auto [x, y, phi] = uni_target;
+        double u, theta;
+        polar(x - std::sin(phi), y - 1 + std::cos(phi), u, theta);
+        struct
+        {
+            double t = 0.0;
+            double u = 0.0;
+            double v = 0.0;
+            bool success = true;
+        } result{mod2pi(theta), u, mod2pi(phi - theta)};
+
+        return result;
+    }
+
+    auto dubinsLSR(const mjnav_core::Pose2D uni_target)
+    {
+        auto [x, y, phi] = uni_target;
+        double rho, theta;
+
+        struct
+        {
+            double t = 0.0;
+            double u = 0.0;
+            double v = 0.0;
+            bool success = true;
+        } result;
+
+        polar(x + std::sin(phi), y - 1 - std::cos(phi), rho, theta);
+        if (rho < 2)
+        {
+            result.success = false;
+            return result;
+        }
+
+        result.u = std::sqrt(std::max(0.0, rho * rho - 4));
+        result.t = mod2pi(theta + std::atan2(2.0, result.u));
+        result.v = mod2pi(result.t - phi);
+
+        return result;
+    }
+
+    auto dubinsLRL(const mjnav_core::Pose2D uni_target)
+    {
+        auto [x, y, phi] = uni_target;
+        double rho, theta;
+
+        struct
+        {
+            double t = 0.0;
+            double u = 0.0;
+            double v = 0.0;
+            bool success = true;
+        } result;
+
+        polar(x - std::sin(phi), y - 1 + std::cos(phi), rho, theta);
+        if (rho > 4)
+        {
+            result.success = false;
+            return result;
+        }
+
+        result.u = 2.0 * M_PI - 2.0 * std::asin(std::clamp(rho / 4.0, 0.0, 1.0));
+        result.t = mod2pi(theta + result.u / 2);
+        result.v = mod2pi(phi - result.t + result.u);
+
+        return result;
+    }
+
+    constexpr CurveSegType flipSeg(CurveSegType s) noexcept
+    {
+        return (s == CurveSegType::kLeft) ? CurveSegType::kRight : (s == CurveSegType::kRight) ? CurveSegType::kLeft
+                                                                                : CurveSegType::kStraight;
+    }
+
+    template <auto Solver, CurveSegType S1, CurveSegType S2, CurveSegType S3>
+    struct DubinsWord
+    {
+        template <bool Reflected, typename Callback>
+        static void trySolve(const mjnav_core::Pose2D &uni_target, Callback &&on_valid)
+        {
+            const auto [t, u, v, ok] = [&]
+            {
+                if constexpr (Reflected)
+                {
+                    const auto [x, y, phi] = uni_target;
+                    return Solver(mjnav_core::Pose2D{x, -y, mod2pi(-phi)});
+                }
+                else
+                {
+                    return Solver(uni_target);
+                }
+            }();
+
+            if (!ok)
+                return;
+
+            constexpr std::array<SegType, 3> types = Reflected
+                                                         ? std::array{flipSeg(S1), flipSeg(S2), flipSeg(S3)}
+                                                         : std::array{S1, S2, S3};
+
+            on_valid(types, std::array{t, u, v});
+        }
+    };
+
+    template <typename... Words, typename Callback>
+    void runWithReflect(const mjnav_core::Pose2D &uni_target, Callback &&on_valid)
+    {
+        ((Words::template trySolve<false>(uni_target, on_valid),
+          Words::template trySolve<true>(uni_target, on_valid)),
+         ...);
     }
 
 }

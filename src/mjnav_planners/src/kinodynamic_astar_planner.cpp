@@ -1,4 +1,6 @@
 #include <mjnav_planners/kinodynamic_astar_planner.hpp>
+#include <unordered_map>
+#include <chrono>
 
 namespace mjnav_planners
 {
@@ -154,8 +156,8 @@ namespace mjnav_planners
             if (root > 0)
             {
                 double tinv_t = 1. / root;
-                double tinv_t_squ = inv_t * inv_t;
-                double tinv_t_tri = inv_t_squ * inv_t;
+                double tinv_t_squ = tinv_t * tinv_t;
+                double tinv_t_tri = tinv_t_squ * tinv_t;
                 double J = time_weight_rho * root + c1 * tinv_t + c2 * tinv_t_squ + c3 * tinv_t_tri;
                 if (J < min_J)
                 {
@@ -327,5 +329,15 @@ namespace mjnav_planners
             }
         }
         return best_idx;
+    }
+
+    bool planKinodynamic(const mjnav_core::Pose2D &start_pose,
+                         double start_vx, double start_vy,
+                         const mjnav_core::Pose2D &goal_pose,
+                         double goal_vx, double goal_vy,
+                         mjnav_core::Trajectory &out_traj,
+                         mjnav_core::PlanMetrics *metrics = nullptr)
+    {
+        return true;
     }
 }

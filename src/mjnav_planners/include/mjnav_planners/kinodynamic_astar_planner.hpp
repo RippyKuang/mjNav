@@ -64,11 +64,14 @@ namespace mjnav_planners
         : public mjnav_core::BaseGlobalPlanner<KinodynamicAStarPlanner>
     {
     public:
-        explicit KinodynamicAStarPlanner(const KinodynamicAStarConfig &cfg = {});
+        explicit KinodynamicAStarPlanner(const KinodynamicAStarConfig &cfg = {}):cfg_(cfg){};
 
         std::string nameImpl() const { return "KinodynamicAStar"; }
 
-        void setMapImpl(const mjnav_core::GridMapView &map);
+        void setMapImpl(const mjnav_core::GridMapView &map)
+        {
+            grid_.setMap(map,cfg_.inflation_radius_m);
+        }
 
         // CRTP 标准零初末速度规划接口
         bool planImpl(const mjnav_core::Pose2D &start,

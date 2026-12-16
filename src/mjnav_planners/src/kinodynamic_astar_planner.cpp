@@ -195,4 +195,137 @@ namespace mjnav_planners
         sol.vy0 = vy0;
         return sol;
     }
+    std::size_t KinodynamicAStarPlanner::StateKeyHash::operator()(
+        const StateKey4D &k) const noexcept
+    {
+        std::size_t h = 0;
+        auto mix = [&h](uint64_t v) noexcept
+        {
+            h ^= static_cast<std::size_t>(v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+        };
+        mix(static_cast<uint32_t>(k.gx));
+        mix(static_cast<uint32_t>(k.gy));
+        mix(static_cast<uint16_t>(k.ivx));
+        mix(static_cast<uint16_t>(k.ivy));
+        return h;
+    }
+
+    bool KinodynamicAStarPlanner::isWorldPosFree(double wx, double wy) const noexcept
+    {
+        int gx = 0;
+        int gy = 0;
+        return grid_.map().worldToGrid(wx, wy, gx, gy) && grid_.isFree(gx, gy);
+    }
+
+    bool KinodynamicAStarPlanner::isObvpDynamicallyAndCollisionFree(
+        const ObvpSolution2D &sol) const noexcept
+    {
+        if (!sol.valid || !std::isfinite(sol.optimal_time))
+        {
+            return false;
+        }
+        if (sol.optimal_time <= 1e-9)
+        {
+            return isWorldPosFree(sol.px0, sol.py0);
+        }
+
+        const double v_max_sq = cfg_.max_vel_mps * cfg_.max_vel_mps + 1e-6;
+        const double a_max_sq = cfg_.max_acc_mps2 * cfg_.max_acc_mps2 + 1e-6;
+        const double dt = std::max(1e-3, cfg_.check_dt_s);
+        const int steps = std::max(2, static_cast<int>(std::ceil(sol.optimal_time / dt)));
+
+        for (int i = 0; i <= steps; ++i)
+        {
+            const double t =
+                sol.optimal_time * (static_cast<double>(i) / static_cast<double>(steps));
+            double px = 0.0, py = 0.0, vx = 0.0, vy = 0.0, ax = 0.0, ay = 0.0;
+            sol.evaluate(t, px, py, vx, vy, ax, ay);
+
+            // 检查控制加速度与速度是否在物理极限圆内，且当前位置无碰撞
+            if ((ax * ax + ay * ay) > a_max_sq || (vx * vx + vy * vy) > v_max_sq)
+            {
+                return false;
+            }
+            if (!isWorldPosFree(px, py))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool KinodynamicAStarPlanner::higherPriority(int lhs, int rhs) const noexcept
+    {
+        const KinoNode &a = node_pool_[static_cast<std::size_t>(lhs)];
+        const KinoNode &b = node_pool_[static_cast<std::size_t>(rhs)];
+        if (std::abs(a.f - b.f) > 1e-9)
+        {
+            return a.f < b.f;
+        }
+        // f 相近时优先选已走代价 g 更大的节点（深度优先破平，加速冲向终点）
+        return a.g > b.g;
+    }
+
+    void KinodynamicAStarPlanner::swapHeapEntries(std::size_t a, std::size_t b) noexcept
+    {
+        std::swap(open_heap_[a], open_heap_[b]);
+        node_pool_[static_cast<std::size_t>(open_heap_[a])].heap_pos = static_cast<int>(a);
+        node_pool_[static_cast<std::size_t>(open_heap_[b])].heap_pos = static_cast<int>(b);
+    }
+
+    void KinodynamicAStarPlanner::pushOrDecrease(int node_idx)
+    {
+        KinoNode &node = node_pool_[static_cast<std::size_t>(node_idx)];
+        if (node.heap_pos < 0)
+        {
+            node.heap_pos = static_cast<int>(open_heap_.size());
+            open_heap_.push_back(node_idx);
+        }
+
+        // 上浮 (Sift-Up)：只要比父节点优先级更高，就和父节点换座位
+        std::size_t pos = static_cast<std::size_t>(node.heap_pos);
+        while (pos > 0)
+        {
+            const std::size_t parent = (pos - 1) / 2;
+            if (!higherPriority(open_heap_[pos], open_heap_[parent]))
+            {
+                break;
+            }
+            swapHeapEntries(pos, parent);
+            pos = parent;
+        }
+    }
+
+    int KinodynamicAStarPlanner::popOpen() noexcept
+    {
+        const int best_idx = open_heap_.front();
+        const int last_idx = open_heap_.back();
+        open_heap_.pop_back();
+        node_pool_[static_cast<std::size_t>(best_idx)].heap_pos = -1;
+
+        // 下沉 (Sift-Down)：把队尾元素放到堆顶，一路与更小的孩子交换直到恢复堆序
+        if (!open_heap_.empty())
+        {
+            open_heap_.front() = last_idx;
+            node_pool_[static_cast<std::size_t>(last_idx)].heap_pos = 0;
+
+            std::size_t pos = 0;
+            while (pos < open_heap_.size() / 2)
+            {
+                std::size_t child = 2 * pos + 1;
+                if (child + 1 < open_heap_.size() &&
+                    higherPriority(open_heap_[child + 1], open_heap_[child]))
+                {
+                    ++child;
+                }
+                if (!higherPriority(open_heap_[child], open_heap_[pos]))
+                {
+                    break;
+                }
+                swapHeapEntries(pos, child);
+                pos = child;
+            }
+        }
+        return best_idx;
+    }
 }

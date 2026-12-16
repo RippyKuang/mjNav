@@ -9,7 +9,7 @@ namespace mjnav_planners
                                   double &ax, double &ay) const noexcept
     {
         const double t_squ = (1.0 / 2.0) * t * t;
-        const double t_tri = (1.0 / 6.0) * t_squ * t;
+        const double t_tri = (1.0 / 3.0) * t_squ * t;
         ax = alpha_x * t + beta_x;
         ay = alpha_y * t + beta_y;
         vx = alpha_x * t_squ + beta_x * t + vx0;
@@ -140,27 +140,30 @@ namespace mjnav_planners
         double c2 = -12 * (delta_px * vx_sum + delta_py * vy_sum);
         double c3 = 12 * (delta_px * delta_px + delta_py * delta_py);
 
-        std::array<double, 4> out_roots;
-        solveDepressedQuarticPositive(-c1 / time_weight_rho, -2. * c2 / time_weight_rho, -3 * c3 / time_weight_rho, out_roots);
+        std::array<double, 4> out_roots{};
+        const int num_roots = solveDepressedQuarticPositive(-c1 / time_weight_rho, -2. * c2 / time_weight_rho, -3 * c3 / time_weight_rho, out_roots);
 
         double min_J = std::numeric_limits<double>::infinity();
         int best_idx = -1;
 
         double inv_t, inv_t_squ, inv_t_tri;
 
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < num_roots; i++)
         {
             const double root = out_roots[i];
             if (root > 0)
             {
-                inv_t = 1. / root;
-                inv_t_squ = inv_t * inv_t;
-                inv_t_tri = inv_t_squ * inv_t;
-                double J = time_weight_rho * root + c1 * inv_t + c2 * inv_t_squ + c3 * inv_t_tri;
+                double tinv_t = 1. / root;
+                double tinv_t_squ = inv_t * inv_t;
+                double tinv_t_tri = inv_t_squ * inv_t;
+                double J = time_weight_rho * root + c1 * tinv_t + c2 * tinv_t_squ + c3 * tinv_t_tri;
                 if (J < min_J)
                 {
                     best_idx = i;
                     min_J = J;
+                    inv_t = tinv_t;
+                    inv_t_squ = tinv_t_squ;
+                    inv_t_tri = tinv_t_tri;
                 }
             }
         }
@@ -192,4 +195,4 @@ namespace mjnav_planners
         sol.vy0 = vy0;
         return sol;
     }
-};
+}

@@ -148,7 +148,7 @@ namespace mjnav_planners
         double min_J = std::numeric_limits<double>::infinity();
         int best_idx = -1;
 
-        double inv_t, inv_t_squ, inv_t_tri;
+        double inv_t_squ, inv_t_tri;
 
         for (int i = 0; i < num_roots; i++)
         {
@@ -163,7 +163,6 @@ namespace mjnav_planners
                 {
                     best_idx = i;
                     min_J = J;
-                    inv_t = tinv_t;
                     inv_t_squ = tinv_t_squ;
                     inv_t_tri = tinv_t_tri;
                 }
@@ -331,11 +330,28 @@ namespace mjnav_planners
         return best_idx;
     }
     bool KinodynamicAStarPlanner::planImpl(const mjnav_core::Pose2D &start,
-                  const mjnav_core::Pose2D &goal,
-                  std::vector<mjnav_core::Pose2D> &out_path,
-                  mjnav_core::PlanMetrics *metrics)
+                                           const mjnav_core::Pose2D &goal,
+                                           std::vector<mjnav_core::Pose2D> &out_path,
+                                           mjnav_core::PlanMetrics *metrics)
     {
-       
+        out_path.clear();
+        mjnav_core::Trajectory traj;
+        if (!planKinodynamic(start, 0.0, 0.0, goal, 0.0, 0.0, traj, metrics))
+        {
+            return false;
+        }
+
+        out_path.reserve(traj.points.size());
+        for (const mjnav_core::TrajectoryPoint &pt : traj.points)
+        {
+            out_path.push_back(mjnav_core::Pose2D{pt.x, pt.y, pt.theta});
+        }
+        if (!out_path.empty())
+        {
+            out_path.front().theta = start.theta;
+            out_path.back().theta = goal.theta;
+        }
+        return true;
     }
 
     bool KinodynamicAStarPlanner::planKinodynamic(const mjnav_core::Pose2D &start_pose,
@@ -349,7 +365,10 @@ namespace mjnav_planners
         node_pool_.clear();
         open_heap_.clear();
 
-        *metrics = {};
+        if (metrics != nullptr)
+        {
+            *metrics = {};
+        }
         const auto t0 = std::chrono::steady_clock::now();
         if (isWorldPosFree(start_pose.x, start_pose.y) && isWorldPosFree(goal_pose.x, goal_pose.y))
         {
@@ -359,7 +378,10 @@ namespace mjnav_planners
             auto makeKey = [&](double wx, double wy, double vx, double vy) -> StateKey4D
             {
                 StateKey4D res;
-                grid_.map().worldToGrid(wx, wy, res.gx, res.gy);
+    
+                const double pos_bin = std::max(0.20, 4.0 * grid_.map().resolution);
+                res.gx = static_cast<int32_t>(std::floor((wx - grid_.map().origin_x) / pos_bin));
+                res.gy = static_cast<int32_t>(std::floor((wx - grid_.map().origin_x) / pos_bin));
                 res.ivx = static_cast<int16_t>(std::lround(vx / cfg_.vel_bin_res_mps));
                 res.ivy = static_cast<int16_t>(std::lround(vy / cfg_.vel_bin_res_mps));
 
@@ -374,7 +396,7 @@ namespace mjnav_planners
 
             auto check = [](double x, double y, double limit)
             {
-                return x * x + y * y > limit + 1e-6;
+                return x * x + y * y > limit * limit + 1e-6;
             };
 
             StateKey4D start_key = makeKey(start_pose.x, start_pose.y, start_vx, start_vy);
@@ -387,9 +409,9 @@ namespace mjnav_planners
             pushOrDecrease(0);
 
             std::size_t expanded = 0;
-            int goal_node_idx;
+            int goal_node_idx = -1;
             ObvpSolution2D shot;
-            bool has_shot;
+            bool has_shot = false;
             while (!open_heap_.empty())
             {
                 const int curr_idx = popOpen();
@@ -399,7 +421,7 @@ namespace mjnav_planners
                 {
                     return false;
                 }
-                double dist_sq = std::hypot(curr.px - goal_pose.x, curr.py - goal_pose.y);
+                double dist_sq = (curr.px - goal_pose.x) * (curr.px - goal_pose.x) + (curr.py - goal_pose.y) * (curr.py - goal_pose.y);
                 if ((dist_sq < cfg_.shot_max_dist_m * cfg_.shot_max_dist_m) && (expanded == 1 || expanded % std::max(1, cfg_.shot_interval) == 0))
                 {
                     shot = solveObvp2D(curr.px, curr.py, curr.vx, curr.vy, goal_pose.x, goal_pose.y, goal_vx, goal_vy, cfg_.time_weight_rho);
@@ -421,7 +443,7 @@ namespace mjnav_planners
                 {
                     for (int iay = -N; iay < N + 1; iay++)
                     {
-                        if (iay == 0 && iax == 0)
+                        if (iay == 0 && iax == 0 && (curr.vx * curr.vx + curr.vy * curr.vy) < 1e-8)
                             continue;
 
                         double ax = (iax / static_cast<double>(N)) * acc_max;
@@ -440,8 +462,8 @@ namespace mjnav_planners
                         for (int itau = 0; itau < K + 1; itau++)
                         {
                             double t = (itau / static_cast<double>(K)) * tau;
-                            double px = curr.px + curr.vx * t + 0.5 * curr.ax * t * t;
-                            double py = curr.py + curr.vy * t + 0.5 * curr.ay * t * t;
+                            double px = curr.px + curr.vx * t + 0.5 * ax * t * t;
+                            double py = curr.py + curr.vy * t + 0.5 * ay * t * t;
                             if (!isWorldPosFree(px, py))
                             {
                                 collison = true;
@@ -466,6 +488,10 @@ namespace mjnav_planners
                             {
                                 node_pool_[exist_idx].ax = ax;
                                 node_pool_[exist_idx].ay = ay;
+                                node_pool_[exist_idx].px = pxn;
+                                node_pool_[exist_idx].py = pyn;
+                                node_pool_[exist_idx].vx = vxn;
+                                node_pool_[exist_idx].vy = vyn;
                                 node_pool_[exist_idx].g = new_g;
                                 node_pool_[exist_idx].tau = tau;
                                 node_pool_[exist_idx].f = new_g + computeH(pxn, pyn, vxn, vyn);
@@ -496,13 +522,121 @@ namespace mjnav_planners
             if (has_shot)
             {
                 std::vector<int> results;
-                int next_idx = goal_node_idx;
-                while (next_idx != -1)
+                for (int idx = goal_node_idx; idx != -1;
+                     idx = node_pool_[static_cast<std::size_t>(idx)].parent)
                 {
-                    results.push_back(next_idx);
-                    next_idx = node_pool_[next_idx].parent;
+                    results.push_back(idx);
                 }
                 std::reverse(results.begin(), results.end());
+
+                double curr_t = 0.0;
+                double curr_s = 0.0;
+                double max_kappa = 0.0;
+                double last_theta = start_pose.theta;
+                constexpr double kSampleDt = 0.05;
+
+                auto appendSample = [&](double t_abs, double px, double py,
+                                        double vx, double vy, double ax, double ay)
+                {
+                    if (!out_traj.points.empty())
+                    {
+                        const auto &prev = out_traj.points.back();
+                        curr_s += std::hypot(px - prev.x, py - prev.y);
+                    }
+                    const double speed = std::hypot(vx, vy);
+                    if (speed > 1e-3)
+                    {
+                        last_theta = std::atan2(vy, vx);
+                    }
+
+                    double omega = 0.0;
+                    double kappa = 0.0;
+                    if (speed > 0.05)
+                    {
+                        omega = (vx * ay - vy * ax) / (speed * speed);
+                        kappa = omega / speed;
+                        max_kappa = std::max(max_kappa, std::abs(kappa));
+                    }
+
+                    mjnav_core::TrajectoryPoint pt;
+                    pt.t = t_abs;
+                    pt.s = curr_s;
+                    pt.x = px;
+                    pt.y = py;
+                    pt.theta = last_theta;
+                    pt.kappa = kappa;
+                    pt.v = speed;
+                    pt.omega = omega;
+                    pt.ax = ax;
+                    pt.ay = ay;
+                    pt.direction = 1;
+                    out_traj.points.push_back(pt);
+                };
+
+                // 1) 压入起点 t = 0
+                const double ax0 = (results.size() > 1)
+                                       ? node_pool_[static_cast<std::size_t>(results[1])].ax
+                                       : shot.beta_x;
+                const double ay0 = (results.size() > 1)
+                                       ? node_pool_[static_cast<std::size_t>(results[1])].ay
+                                       : shot.beta_y;
+                appendSample(0.0, start_pose.x, start_pose.y, start_vx, start_vy, ax0, ay0);
+
+                // 2) 离散匀加速树各段采样
+                for (std::size_t k = 1; k < results.size(); ++k)
+                {
+                    const KinoNode &prev_node = node_pool_[static_cast<std::size_t>(results[k - 1])];
+                    const KinoNode &seg_node = node_pool_[static_cast<std::size_t>(results[k])];
+                    const int n_sub =
+                        std::max(1, static_cast<int>(std::ceil(seg_node.tau / kSampleDt)));
+                    for (int j = 1; j <= n_sub; ++j)
+                    {
+                        const double dt =
+                            seg_node.tau * (static_cast<double>(j) / static_cast<double>(n_sub));
+                        const double px =
+                            prev_node.px + prev_node.vx * dt + 0.5 * seg_node.ax * dt * dt;
+                        const double py =
+                            prev_node.py + prev_node.vy * dt + 0.5 * seg_node.ay * dt * dt;
+                        const double vx = prev_node.vx + seg_node.ax * dt;
+                        const double vy = prev_node.vy + seg_node.ay * dt;
+                        appendSample(curr_t + dt, px, py, vx, vy, seg_node.ax, seg_node.ay);
+                    }
+                    curr_t += seg_node.tau;
+                }
+
+                // 3) 末尾 OBVP 解析直连段采样
+                if (shot.optimal_time > 1e-9)
+                {
+                    const int n_sub =
+                        std::max(1, static_cast<int>(std::ceil(shot.optimal_time / kSampleDt)));
+                    for (int j = 1; j <= n_sub; ++j)
+                    {
+                        const double dt = shot.optimal_time *
+                                          (static_cast<double>(j) / static_cast<double>(n_sub));
+                        double px = 0.0, py = 0.0, vx = 0.0, vy = 0.0, ax = 0.0, ay = 0.0;
+                        shot.evaluate(dt, px, py, vx, vy, ax, ay);
+                        appendSample(curr_t + dt, px, py, vx, vy, ax, ay);
+                    }
+                    curr_t += shot.optimal_time;
+                }
+
+                if (std::hypot(goal_vx, goal_vy) <= 1e-3 && !out_traj.points.empty())
+                {
+                    out_traj.points.back().theta = goal_pose.theta;
+                }
+                out_traj.total_duration = curr_t;
+                out_traj.total_length = curr_s;
+
+                if (metrics != nullptr)
+                {
+                    const auto t1 = std::chrono::steady_clock::now();
+                    metrics->compute_time_ms =
+                        std::chrono::duration<double, std::milli>(t1 - t0).count();
+                    metrics->expanded_nodes = expanded;
+                    metrics->path_length = curr_s;
+                    metrics->max_curvature = max_kappa;
+                    metrics->success = true;
+                }
 
                 return true;
             }

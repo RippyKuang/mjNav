@@ -47,7 +47,7 @@ namespace mjnav_planners
         double inflation_radius_m{0.22};
         double max_vel_mps{1.5};        // 单轴/合速度上限 v_max
         double max_acc_mps{2.0};       // 单轴/合加速度上限 a_max
-        double time_weight_rho{5.0};    // J = \int ||u||^2 dt + rho * T 中的时间权重 rho
+        double time_weight_rho{2.0};    // J = \int ||u||^2 dt + rho * T 中的时间权重 rho
 
         int acc_samples_per_axis{2};    // 每轴离散采样 [-a_max, ..., +a_max] -> (2*N+1)^2 个动作 (N=2 即 5x5=25 个)
         double step_tau_s{0.25};        // 单步前向积分时间步长 tau
@@ -64,7 +64,7 @@ namespace mjnav_planners
         : public mjnav_core::BaseGlobalPlanner<KinodynamicAStarPlanner>
     {
     public:
-        explicit KinodynamicAStarPlanner(const KinodynamicAStarConfig &cfg = {}):cfg_(cfg){};
+        explicit KinodynamicAStarPlanner(const KinodynamicAStarConfig &cfg = {}):cfg_(cfg){}
 
         std::string nameImpl() const { return "KinodynamicAStar"; }
 

@@ -232,7 +232,7 @@ namespace mjnav_planners
         }
 
         const double v_max_sq = cfg_.max_vel_mps * cfg_.max_vel_mps + 1e-6;
-        const double a_max_sq = cfg_.max_acc_mps2 * cfg_.max_acc_mps2 + 1e-6;
+        const double a_max_sq = cfg_.max_acc_mps * cfg_.max_acc_mps + 1e-6;
         const double dt = std::max(1e-3, cfg_.check_dt_s);
         const int steps = std::max(2, static_cast<int>(std::ceil(sol.optimal_time / dt)));
 
@@ -331,13 +331,185 @@ namespace mjnav_planners
         return best_idx;
     }
 
-    bool planKinodynamic(const mjnav_core::Pose2D &start_pose,
-                         double start_vx, double start_vy,
-                         const mjnav_core::Pose2D &goal_pose,
-                         double goal_vx, double goal_vy,
-                         mjnav_core::Trajectory &out_traj,
-                         mjnav_core::PlanMetrics *metrics = nullptr)
+    bool KinodynamicAStarPlanner::planKinodynamic(const mjnav_core::Pose2D &start_pose,
+                                                  double start_vx, double start_vy,
+                                                  const mjnav_core::Pose2D &goal_pose,
+                                                  double goal_vx, double goal_vy,
+                                                  mjnav_core::Trajectory &out_traj,
+                                                  mjnav_core::PlanMetrics *metrics)
     {
-        return true;
+        out_traj.clear();
+        node_pool_.clear();
+        open_heap_.clear();
+
+        *metrics = {};
+        const auto t0 = std::chrono::steady_clock::now();
+        if (isWorldPosFree(start_pose.x, start_pose.y) && isWorldPosFree(goal_pose.x, goal_pose.y))
+        {
+            std::unordered_map<StateKey4D, int, StateKeyHash> visited_map;
+            visited_map.reserve(16384);
+
+            auto makeKey = [&](double wx, double wy, double vx, double vy) -> StateKey4D
+            {
+                StateKey4D res;
+                grid_.map().worldToGrid(wx, wy, res.gx, res.gy);
+                res.ivx = static_cast<int16_t>(std::lround(vx / cfg_.vel_bin_res_mps));
+                res.ivy = static_cast<int16_t>(std::lround(vy / cfg_.vel_bin_res_mps));
+
+                return res;
+            };
+
+            auto computeH = [&](double px, double py, double vx, double vy)
+            {
+                ObvpSolution2D sol = solveObvp2D(px, py, vx, vy, goal_pose.x, goal_pose.y, goal_vx, goal_vy, cfg_.time_weight_rho);
+                return sol.valid ? (cfg_.tie_breaker * sol.optimal_cost) : 0.0;
+            };
+
+            auto check = [](double x, double y, double limit)
+            {
+                return x * x + y * y > limit + 1e-6;
+            };
+
+            StateKey4D start_key = makeKey(start_pose.x, start_pose.y, start_vx, start_vy);
+            KinoNode start_node(start_pose.x, start_pose.y, start_vx, start_vy);
+            start_node.key = start_key;
+            start_node.g = 0;
+            start_node.f = computeH(start_pose.x, start_pose.y, start_vx, start_vy);
+            node_pool_.push_back(start_node);
+            visited_map[start_node.key] = 0;
+            pushOrDecrease(0);
+
+            std::size_t expanded = 0;
+            int goal_node_idx;
+            ObvpSolution2D shot;
+            bool has_shot;
+            while (!open_heap_.empty())
+            {
+                const int curr_idx = popOpen();
+                node_pool_[curr_idx].closed = true;
+                const KinoNode curr = node_pool_[curr_idx];
+                if (++expanded > cfg_.max_expansions)
+                {
+                    return false;
+                }
+                double dist_sq = std::hypot(curr.px - goal_pose.x, curr.py - goal_pose.y);
+                if ((dist_sq < cfg_.shot_max_dist_m * cfg_.shot_max_dist_m) && (expanded == 1 || expanded % std::max(1, cfg_.shot_interval) == 0))
+                {
+                    shot = solveObvp2D(curr.px, curr.py, curr.vx, curr.vy, goal_pose.x, goal_pose.y, goal_vx, goal_vy, cfg_.time_weight_rho);
+                    if (isObvpDynamicallyAndCollisionFree(shot))
+                    {
+                        goal_node_idx = curr_idx;
+                        has_shot = true;
+                        break;
+                    }
+                }
+
+                const int N = std::max(1, cfg_.acc_samples_per_axis);
+                const double tau = cfg_.step_tau_s;
+                const int K = std::max(2, int(std::ceil(tau / cfg_.check_dt_s)));
+                const double acc_max = cfg_.max_acc_mps;
+                const double vel_max = cfg_.max_vel_mps;
+
+                for (int iax = -N; iax < N + 1; iax++)
+                {
+                    for (int iay = -N; iay < N + 1; iay++)
+                    {
+                        if (iay == 0 && iax == 0)
+                            continue;
+
+                        double ax = (iax / static_cast<double>(N)) * acc_max;
+                        double ay = (iay / static_cast<double>(N)) * acc_max;
+
+                        if (check(ax, ay, acc_max))
+                            continue;
+
+                        double vxn = curr.vx + ax * tau;
+                        double vyn = curr.vy + ay * tau;
+
+                        if (check(vxn, vyn, vel_max))
+                            continue;
+
+                        bool collison = false;
+                        for (int itau = 0; itau < K + 1; itau++)
+                        {
+                            double t = (itau / static_cast<double>(K)) * tau;
+                            double px = curr.px + curr.vx * t + 0.5 * curr.ax * t * t;
+                            double py = curr.py + curr.vy * t + 0.5 * curr.ay * t * t;
+                            if (!isWorldPosFree(px, py))
+                            {
+                                collison = true;
+                                break;
+                            }
+                        }
+                        if (collison)
+                            continue;
+
+                        double pxn = curr.px + curr.vx * tau + 0.5 * curr.ax * tau * tau;
+                        double pyn = curr.py + curr.vy * tau + 0.5 * curr.ay * tau * tau;
+
+                        double step_cost = (ax * ax + ay * ay + cfg_.time_weight_rho) * tau;
+                        double new_g = curr.g + step_cost;
+
+                        StateKey4D next_key = makeKey(pxn, pyn, vxn, vyn);
+                        auto it = visited_map.find(next_key);
+                        if (it != visited_map.end())
+                        {
+                            int exist_idx = it->second;
+                            if (!node_pool_[exist_idx].closed && new_g < node_pool_[exist_idx].g)
+                            {
+                                node_pool_[exist_idx].ax = ax;
+                                node_pool_[exist_idx].ay = ay;
+                                node_pool_[exist_idx].g = new_g;
+                                node_pool_[exist_idx].tau = tau;
+                                node_pool_[exist_idx].f = new_g + computeH(pxn, pyn, vxn, vyn);
+                                node_pool_[exist_idx].parent = curr_idx;
+                                pushOrDecrease(exist_idx);
+                            }
+                        }
+                        else
+                        {
+                            KinoNode new_node(pxn, pyn, vxn, vyn);
+                            new_node.key = next_key;
+                            new_node.ax = ax;
+                            new_node.ay = ay;
+                            new_node.tau = tau;
+                            new_node.g = new_g;
+                            new_node.f = new_g + computeH(pxn, pyn, vxn, vyn);
+                            new_node.parent = curr_idx;
+                            int new_idx = node_pool_.size();
+                            node_pool_.push_back(new_node);
+
+                            visited_map[next_key] = new_idx;
+                            pushOrDecrease(new_idx);
+                        }
+                    }
+                }
+            }
+
+            if (has_shot)
+            {
+                std::vector<int> results;
+                int next_idx = goal_node_idx;
+                while (next_idx != -1)
+                {
+                    results.push_back(next_idx);
+                    next_idx = node_pool_[next_idx].parent;
+                }
+                std::reverse(results.begin(),results.end());
+                
+
+  
+
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+        else
+        {
+            return false;
+        }
     }
 }

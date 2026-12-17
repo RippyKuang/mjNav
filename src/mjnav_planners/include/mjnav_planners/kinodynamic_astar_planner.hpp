@@ -46,7 +46,7 @@ namespace mjnav_planners
     {
         double inflation_radius_m{0.22};
         double max_vel_mps{1.5};        // 单轴/合速度上限 v_max
-        double max_acc_mps2{2.0};       // 单轴/合加速度上限 a_max
+        double max_acc_mps{2.0};       // 单轴/合加速度上限 a_max
         double time_weight_rho{5.0};    // J = \int ||u||^2 dt + rho * T 中的时间权重 rho
 
         int acc_samples_per_axis{2};    // 每轴离散采样 [-a_max, ..., +a_max] -> (2*N+1)^2 个动作 (N=2 即 5x5=25 个)
@@ -119,6 +119,11 @@ namespace mjnav_planners
             int parent{-1};
             int heap_pos{-1};
             bool closed{false};
+
+            KinoNode(double wx, double wy, double vx, double vy):px(wx),py(wy),vx(vx),vy(vy)
+            {
+                 
+            }
         };
 
         bool isWorldPosFree(double wx, double wy) const noexcept;
@@ -132,6 +137,7 @@ namespace mjnav_planners
         detail::InflatedGrid grid_;
         std::vector<KinoNode> node_pool_;
         std::vector<int> open_heap_;
+        
     };
 
 } // namespace mjnav_planners

@@ -330,6 +330,13 @@ namespace mjnav_planners
         }
         return best_idx;
     }
+    bool KinodynamicAStarPlanner::planImpl(const mjnav_core::Pose2D &start,
+                  const mjnav_core::Pose2D &goal,
+                  std::vector<mjnav_core::Pose2D> &out_path,
+                  mjnav_core::PlanMetrics *metrics)
+    {
+       
+    }
 
     bool KinodynamicAStarPlanner::planKinodynamic(const mjnav_core::Pose2D &start_pose,
                                                   double start_vx, double start_vy,
@@ -495,10 +502,7 @@ namespace mjnav_planners
                     results.push_back(next_idx);
                     next_idx = node_pool_[next_idx].parent;
                 }
-                std::reverse(results.begin(),results.end());
-                
-
-  
+                std::reverse(results.begin(), results.end());
 
                 return true;
             }

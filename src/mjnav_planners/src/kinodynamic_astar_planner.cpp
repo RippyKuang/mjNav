@@ -381,7 +381,7 @@ namespace mjnav_planners
     
                 const double pos_bin = std::max(0.20, 4.0 * grid_.map().resolution);
                 res.gx = static_cast<int32_t>(std::floor((wx - grid_.map().origin_x) / pos_bin));
-                res.gy = static_cast<int32_t>(std::floor((wx - grid_.map().origin_x) / pos_bin));
+                res.gy = static_cast<int32_t>(std::floor((wy - grid_.map().origin_y) / pos_bin));
                 res.ivx = static_cast<int16_t>(std::lround(vx / cfg_.vel_bin_res_mps));
                 res.ivy = static_cast<int16_t>(std::lround(vy / cfg_.vel_bin_res_mps));
 

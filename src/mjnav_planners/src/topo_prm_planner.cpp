@@ -184,6 +184,7 @@ namespace mjnav_planners
         out_paths.clear();
         if (metrics != nullptr)
             *metrics = {};
+        const auto t0 = std::chrono::steady_clock::now();
         Point2D sp{start.x, start.y}, gp{goal.x, goal.y}, cp{(sp.x + gp.x) / 2, (sp.y + gp.y) / 2};
 
         if (!isPointFree(sp) || !isPointFree(gp))
@@ -302,23 +303,35 @@ namespace mjnav_planners
             }
         };
         dfs(dfs);
+
+        const auto recordMetrics = [&](bool ok, double best_len)
+        {
+            if (metrics != nullptr)
+            {
+                const auto t1 = std::chrono::steady_clock::now();
+                metrics->compute_time_ms =
+                    std::chrono::duration<double, std::milli>(t1 - t0).count();
+                metrics->expanded_nodes = graph.size();
+                metrics->path_length = ok ? best_len : 0.0;
+                metrics->success = ok;
+            }
+        };
         if (raw_paths.empty())
             return false;
 
         using Element = std::pair<std::vector<Point2D>, double>;
         std::vector<Element> candidates;
+        candidates.reserve(raw_paths.size());
         std::vector<std::vector<Point2D>> uni_polys;
         for (const auto &path : raw_paths)
         {
-            Element e;
             std::vector<Point2D> short_poly = shortcutPath(path);
-            e.first = short_poly;
-            e.second = polylineLength(short_poly);
-            candidates.push_back(e);
+            const double len = polylineLength(short_poly);
+            candidates.emplace_back(std::move(short_poly), len);
         }
 
         std::sort(candidates.begin(), candidates.end(), [](const Element &a, const Element &b)
-                  { return a.second > b.second; });
+                  { return a.second < b.second; });
         double min_len = candidates.front().second;
         for (const auto &candi : candidates)
         {
@@ -332,20 +345,29 @@ namespace mjnav_planners
             {
                 uni_polys.push_back(candi.first);
                 out_paths.push_back(densifyToPoses(candi.first, start, goal, cfg_.output_step_m));
-                if (out_paths.size() > cfg_.max_topo_paths)
+                if (out_paths.size() >= cfg_.max_topo_paths)
                     break;
             }
         }
 
-        return true;
+        const bool ok = !out_paths.empty();
+        recordMetrics(ok, min_len);
+        return ok;
     }
 
     bool TopoPrmPlanner::planImpl(const mjnav_core::Pose2D &start,
-                  const mjnav_core::Pose2D &goal,
-                  std::vector<mjnav_core::Pose2D> &out_path,
-                  mjnav_core::PlanMetrics *metrics)
+                                  const mjnav_core::Pose2D &goal,
+                                  std::vector<mjnav_core::Pose2D> &out_path,
+                                  mjnav_core::PlanMetrics *metrics)
     {
-        
+        out_path.clear();
+        std::vector<std::vector<mjnav_core::Pose2D>> multi_paths;
+        if (!planMultiple(start, goal, multi_paths, metrics) || multi_paths.empty())
+        {
+            return false;
+        }
+        out_path = std::move(multi_paths.front());
+        return true;
     }
 
 }

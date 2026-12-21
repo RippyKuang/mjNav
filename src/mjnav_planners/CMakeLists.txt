@@ -21,6 +21,7 @@ add_library(${PROJECT_NAME}
   src/dubins_rs_curve.cpp
   src/rs_heuristic_lut.cpp
   src/kinodynamic_astar_planner.cpp
+  src/topo_prm_planner.cpp
 )
 target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

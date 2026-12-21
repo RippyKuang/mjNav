@@ -25,7 +25,7 @@ namespace mjnav_planners
         double roi_longitudinal_pad_m{1.5}; // 起终点连线前后采样盒外扩余量 (m)
         int uvd_check_samples{16};          // UVD 同伦横梁采样点数
         double output_step_m{0.10};         // 最终输出路径点加密采样间距 (m)
-        uint32_t rng_seed{42};              // 固定随机种子保证规划与测试 100% 确定可复现
+        uint32_t rng_seed{67};              // 固定随机种子保证规划与测试 100% 确定可复现
     };
 
     class TopoPrmPlanner final : public mjnav_core::BaseGlobalPlanner<TopoPrmPlanner>
@@ -77,7 +77,7 @@ namespace mjnav_planners
         bool isSameTopology(const std::vector<Point2D> &path_a,
                             const std::vector<Point2D> &path_b) const noexcept;
         std::vector<Point2D> shortcutPath(const std::vector<Point2D> &raw_path) const;
-        void discretize(const std::vector<Point2D> &in_pts, std::vector<Point2D> &out_pts)const;
+        static void discretize(const std::vector<Point2D> &in_pts, std::vector<Point2D> &out_pts,double step);
 
         // Step 2: Guard-Connector 稀疏拓扑图构建 + DFS 搜路 + UVD 聚类输出
         static std::vector<mjnav_core::Pose2D> densifyToPoses(const std::vector<Point2D> &poly,

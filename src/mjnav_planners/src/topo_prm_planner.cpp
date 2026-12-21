@@ -1,4 +1,6 @@
 #include <mjnav_planners/topo_prm_planner.hpp>
+#include <chrono>
+#include <random>
 
 namespace mjnav_planners
 {
@@ -82,9 +84,8 @@ namespace mjnav_planners
         return true;
     }
 
-    void TopoPrmPlanner::discretize(const std::vector<Point2D> &in_pts, std::vector<Point2D> &out_pts) const
+    void TopoPrmPlanner::discretize(const std::vector<Point2D> &in_pts, std::vector<Point2D> &out_pts, double step)
     {
-        const double step = cfg_.output_step_m;
         out_pts.push_back(in_pts.front());
         for (auto prev = in_pts.begin(), it = next(prev); it != in_pts.end(); ++prev, ++it)
         {
@@ -98,7 +99,7 @@ namespace mjnav_planners
             }
             else
             {
-                const int N = static_cast<int>(std::floor(dist / step));
+                const int N = static_cast<int>(std::ceil(dist / step));
                 const double inv_N = 1. / static_cast<double>(N);
                 double ratio = 0;
                 for (int i = 1; i < N; i++)
@@ -106,13 +107,9 @@ namespace mjnav_planners
                     ratio += inv_N;
                     double x = prev->x + ratio * dx;
                     double y = prev->y + ratio * dy;
-                    out_pts.emplace_back(x, y);
+                    out_pts.push_back({x, y});
                 }
-                Point2D last = out_pts.back();
-                if ((it->x - last.x) * (it->x - last.x) + (it->y - last.y) * (it->y - last.y) > 1e-4)
-                {
-                    out_pts.push_back(*it);
-                }
+                out_pts.push_back(*it);
             }
         }
     }
@@ -124,23 +121,155 @@ namespace mjnav_planners
             return raw_path;
         std::vector<Point2D> fine_pts;
         std::vector<Point2D> out;
-        discretize(raw_path, fine_pts);
+        discretize(raw_path, fine_pts, cfg_.output_step_m);
         out.push_back(fine_pts.front());
 
         std::size_t curr = 0;
         while (curr < fine_pts.size() - 1)
         {
-            for (std::size_t j = fine_pts.size() - 1; j > curr; j--)
+            bool advanced = false;
+            for (std::size_t j = fine_pts.size() - 1; j > curr; --j)
             {
-                if (isSegmentFree(fine_pts[curr], fine_pts[j]))
+                if (!isSegmentFree(fine_pts[curr], fine_pts[j]))
+                    continue;
+                if (j > curr + 1)
                 {
-                    out.push_back(fine_pts[j]);
-                    curr = j;
-                    break;
+                    const std::vector<Point2D> sub(
+                        fine_pts.begin() + curr,
+                        fine_pts.begin() + j + 1);
+                    if (!isSameTopology({fine_pts[curr], fine_pts[j]}, sub))
+                        continue;
                 }
+                out.push_back(fine_pts[j]);
+                curr = j;
+                advanced = true;
+                break;
+            }
+            if (!advanced)
+            {
+                out.push_back(fine_pts[++curr]);
             }
         }
 
         return out;
     }
+
+    std::vector<mjnav_core::Pose2D> TopoPrmPlanner::densifyToPoses(const std::vector<Point2D> &poly,
+                                                                   const mjnav_core::Pose2D &start,
+                                                                   const mjnav_core::Pose2D &goal,
+                                                                   double step_m)
+    {
+        std::vector<Point2D> out_pts;
+        std::vector<mjnav_core::Pose2D> out_pose;
+        discretize(poly, out_pts, step_m);
+        for (int i = 1; i < out_pts.size() - 1; i++)
+        {
+            mjnav_core::Pose2D pose;
+            pose.x = out_pts[i].x;
+            pose.y = out_pts[i].y;
+            pose.theta = atan2(out_pts[i + 1].y - pose.y, out_pts[i + 1].x - pose.x);
+            out_pose.push_back(pose);
+        }
+        out_pose.front().theta = start.theta;
+        out_pose.back().theta = goal.theta;
+        return out_pose;
+    }
+
+    bool TopoPrmPlanner::planMultiple(const mjnav_core::Pose2D &start,
+                                      const mjnav_core::Pose2D &goal,
+                                      std::vector<std::vector<mjnav_core::Pose2D>> &out_paths,
+                                      mjnav_core::PlanMetrics *metrics)
+    {
+        out_paths.clear();
+        if (metrics != nullptr)
+            *metrics = {};
+        Point2D sp{start.x, start.y}, gp{goal.x, goal.y}, cp{(sp.x + gp.x) / 2, (sp.y + gp.y) / 2};
+
+        if (!isPointFree(sp) || !isPointFree(gp))
+            return false;
+
+        std::vector<GraphNode> graph;
+
+        graph.push_back({sp});
+        if (isSegmentFree(sp, gp))
+            graph.push_back({cp, false});
+
+        const double dx = goal.x - start.x;
+        const double dy = goal.y - start.y;
+        const double dist = std::hypot(dx, dy);
+        const double ux = (dist > 1e-6) ? (dx / dist) : 1.0;
+        const double uy = (dist > 1e-6) ? (dy / dist) : 0.0;
+        const double r_lon = 0.5 * dist + cfg_.roi_longitudinal_pad_m;
+        const double r_lat = cfg_.roi_lateral_margin_m;
+
+        std::mt19937 rng(cfg_.rng_seed);
+        std::uniform_real_distribution<double> uni(-1.0, 1.0);
+
+        std::vector<int> vis_guards;
+        for (int s = 0; s < cfg_.max_sample_num; s++)
+        {
+            vis_guards.clear();
+            const double l_lon = uni(rng) * r_lon;
+            const double l_lat = uni(rng) * r_lat;
+            const Point2D ps{cp.x + l_lon * ux - l_lat * uy,
+                             cp.y + l_lon * uy + l_lat * ux};
+            if (!isPointFree(ps))
+                continue;
+            for (int i = 0; i < graph.size(); i++)
+            {
+                if (graph[i].is_guard == true && isSegmentFree(graph[i].pos, ps))
+                {
+                    vis_guards.push_back(i);
+                    if (vis_guards.size() > 2)
+                        break;
+                }
+            }
+            if (vis_guards.size() == 0)
+            {
+                graph.push_back({ps, true});
+            }
+            if (vis_guards.size() == 2)
+            {
+                GraphNode g1 = graph[vis_guards[0]];
+                GraphNode g2 = graph[vis_guards[1]];
+                std::vector<Point2D> path1{g1.pos, ps, g2.pos};
+                bool distinct = true;
+                std::vector<int> shared_neighbors;
+                for (auto idx1 : g1.neighbors)
+                    for (auto idx2 : g2.neighbors)
+                        if (idx1 == idx2)
+                            shared_neighbors.push_back(idx2);
+                for (auto n : shared_neighbors)
+                {
+                    std::vector<Point2D> path2{g1.pos, graph[n].pos, g2.pos};
+                    if (isSameTopology(path1, path2))
+                    {
+                        distinct = false;
+                        if (polylineLength(path1) < polylineLength(path2))
+                        {
+                            graph[n].pos = ps;
+                            break;
+                        }
+                    }
+                }
+
+                if (distinct)
+                {
+                    graph[vis_guards[0]].neighbors.push_back(graph.size());
+                    graph[vis_guards[1]].neighbors.push_back(graph.size());
+                    GraphNode g{ps, false};
+                    g.neighbors.push_back(vis_guards[0]);
+                    g.neighbors.push_back(vis_guards[1]);
+                    graph.push_back(g);
+                }
+            }
+        }
+
+        std::vector<int> vis ={0};
+        
+
+
+        return true;
+    }
+
 }

@@ -305,7 +305,47 @@ namespace mjnav_planners
         if (raw_paths.empty())
             return false;
 
+        using Element = std::pair<std::vector<Point2D>, double>;
+        std::vector<Element> candidates;
+        std::vector<std::vector<Point2D>> uni_polys;
+        for (const auto &path : raw_paths)
+        {
+            Element e;
+            std::vector<Point2D> short_poly = shortcutPath(path);
+            e.first = short_poly;
+            e.second = polylineLength(short_poly);
+            candidates.push_back(e);
+        }
+
+        std::sort(candidates.begin(), candidates.end(), [](const Element &a, const Element &b)
+                  { return a.second > b.second; });
+        double min_len = candidates.front().second;
+        for (const auto &candi : candidates)
+        {
+            if (candi.second > min_len * cfg_.max_length_ratio)
+                break;
+            bool unique = true;
+            for (const auto &poly : uni_polys)
+                if (isSameTopology(poly, candi.first))
+                    unique = false;
+            if (unique)
+            {
+                uni_polys.push_back(candi.first);
+                out_paths.push_back(densifyToPoses(candi.first, start, goal, cfg_.output_step_m));
+                if (out_paths.size() > cfg_.max_topo_paths)
+                    break;
+            }
+        }
+
         return true;
+    }
+
+    bool TopoPrmPlanner::planImpl(const mjnav_core::Pose2D &start,
+                  const mjnav_core::Pose2D &goal,
+                  std::vector<mjnav_core::Pose2D> &out_path,
+                  mjnav_core::PlanMetrics *metrics)
+    {
+        
     }
 
 }

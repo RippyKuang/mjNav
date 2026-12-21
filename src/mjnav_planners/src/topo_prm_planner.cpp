@@ -162,13 +162,14 @@ namespace mjnav_planners
         std::vector<Point2D> out_pts;
         std::vector<mjnav_core::Pose2D> out_pose;
         discretize(poly, out_pts, step_m);
-        for (int i = 1; i < out_pts.size() - 1; i++)
+        out_pose.reserve(out_pts.size());
+        for (std::size_t i = 0; i < out_pts.size(); ++i)
         {
-            mjnav_core::Pose2D pose;
-            pose.x = out_pts[i].x;
-            pose.y = out_pts[i].y;
-            pose.theta = atan2(out_pts[i + 1].y - pose.y, out_pts[i + 1].x - pose.x);
-            out_pose.push_back(pose);
+            const double yaw = (i + 1 < out_pts.size())
+                                   ? std::atan2(out_pts[i + 1].y - out_pts[i].y,
+                                                out_pts[i + 1].x - out_pts[i].x)
+                                   : goal.theta;
+            out_pose.push_back({out_pts[i].x, out_pts[i].y, yaw});
         }
         out_pose.front().theta = start.theta;
         out_pose.back().theta = goal.theta;
@@ -189,10 +190,14 @@ namespace mjnav_planners
             return false;
 
         std::vector<GraphNode> graph;
-
-        graph.push_back({sp});
+        graph.push_back({sp, true, {}});
+        graph.push_back({gp, true, {}});
         if (isSegmentFree(sp, gp))
-            graph.push_back({cp, false});
+        {
+            graph.push_back({cp, false, {0, 1}});
+            graph[0].neighbors.push_back(2);
+            graph[1].neighbors.push_back(2);
+        }
 
         const double dx = goal.x - start.x;
         const double dy = goal.y - start.y;
@@ -215,7 +220,7 @@ namespace mjnav_planners
                              cp.y + l_lon * uy + l_lat * ux};
             if (!isPointFree(ps))
                 continue;
-            for (int i = 0; i < graph.size(); i++)
+            for (std::size_t i = 0; i < graph.size(); i++)
             {
                 if (graph[i].is_guard == true && isSegmentFree(graph[i].pos, ps))
                 {
@@ -226,12 +231,12 @@ namespace mjnav_planners
             }
             if (vis_guards.size() == 0)
             {
-                graph.push_back({ps, true});
+                graph.push_back({ps, true, {}});
             }
             if (vis_guards.size() == 2)
             {
-                GraphNode g1 = graph[vis_guards[0]];
-                GraphNode g2 = graph[vis_guards[1]];
+                GraphNode &g1 = graph[vis_guards[0]];
+                GraphNode &g2 = graph[vis_guards[1]];
                 std::vector<Point2D> path1{g1.pos, ps, g2.pos};
                 bool distinct = true;
                 std::vector<int> shared_neighbors;
@@ -248,16 +253,16 @@ namespace mjnav_planners
                         if (polylineLength(path1) < polylineLength(path2))
                         {
                             graph[n].pos = ps;
-                            break;
                         }
+                        break;
                     }
                 }
 
                 if (distinct)
                 {
-                    graph[vis_guards[0]].neighbors.push_back(graph.size());
-                    graph[vis_guards[1]].neighbors.push_back(graph.size());
-                    GraphNode g{ps, false};
+                    g1.neighbors.push_back(graph.size());
+                    g2.neighbors.push_back(graph.size());
+                    GraphNode g{ps, false, {}};
                     g.neighbors.push_back(vis_guards[0]);
                     g.neighbors.push_back(vis_guards[1]);
                     graph.push_back(g);
@@ -265,9 +270,40 @@ namespace mjnav_planners
             }
         }
 
-        std::vector<int> vis ={0};
-        
+        std::vector<std::vector<Point2D>> raw_paths;
+        std::vector<int> vis = {0};
+        auto dfs = [&](auto &&self) -> void
+        {
+            if (static_cast<int>(raw_paths.size()) >= cfg_.max_raw_paths ||
+                static_cast<int>(vis.size()) > cfg_.max_dfs_depth)
+                return;
 
+            const int cur = vis.back();
+            for (int nb : graph[static_cast<std::size_t>(cur)].neighbors)
+            {
+                if (nb == 1)
+                {
+                    std::vector<Point2D> p;
+                    p.reserve(vis.size() + 1);
+                    for (int idx : vis)
+                        p.push_back(graph[static_cast<std::size_t>(idx)].pos);
+                    p.push_back(graph[1].pos);
+                    raw_paths.push_back(std::move(p));
+                    if (static_cast<int>(raw_paths.size()) >= cfg_.max_raw_paths)
+                        return;
+                    continue;
+                }
+                if (std::find(vis.begin(), vis.end(), nb) != vis.end())
+                    continue;
+
+                vis.push_back(nb);
+                self(self);
+                vis.pop_back();
+            }
+        };
+        dfs(dfs);
+        if (raw_paths.empty())
+            return false;
 
         return true;
     }
